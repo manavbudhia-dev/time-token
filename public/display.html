@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Display</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Waiting-room TV: open /display.html?doctor=1 in full screen. Tap once to enable sound. -->
+  <div class="tv" id="tv">
+    <div class="row" style="justify-content:space-between;font-size:2.4vw">
+      <div><b id="clinic">Clinic</b> · <span id="doc"></span></div>
+      <div id="clock"></div>
+    </div>
+    <div class="now">
+      <div>
+        <div style="font-size:3vw;opacity:.8">NOW SERVING · अभी चल रहा टोकन</div>
+        <div class="n" id="num">–</div>
+        <div id="status" style="font-size:2.6vw;color:#fcd34d"></div>
+      </div>
+    </div>
+    <div class="row" style="justify-content:space-between">
+      <div class="next" id="next"></div>
+      <div class="next" id="avg"></div>
+    </div>
+  </div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/common.js"></script>
+  <script src="/display.js"></script>
+</body>
+</html>

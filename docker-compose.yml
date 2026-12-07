@@ -1,0 +1,23 @@
+services:
+  clinic-token:
+    build: .
+    container_name: clinic-token
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - PORT=3000
+      - DB_PATH=/app/data/clinic.db
+    ports:
+      - "127.0.0.1:${HOST_PORT:-3010}:3000"   # only reachable via the reverse proxy
+    volumes:
+      - ./data:/app/data
+    # hardening: read-only image, no extra Linux capabilities, no privilege escalation
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 200

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#08423c">
+  <title>Clinic Token</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="p-body">
+  <header class="p-header">
+    <div class="logo"><i data-icon="plus"></i></div>
+    <div class="grow"><h1 id="clinicName">Clinic</h1><div class="sub">Live token &amp; appointments</div></div>
+    <span class="live-pill live" id="connPill"><span class="dot"></span>Live</span>
+    <button class="bell" id="bellBtn" aria-label="Alerts"><i data-icon="bell"></i></button>
+  </header>
+
+  <main class="wrap">
+    <!-- LIVE -->
+    <section id="tab-live" class="hidden">
+      <div class="card select-card" style="margin-bottom:12px">
+        <label>Doctor</label>
+        <select id="liveDoctor"></select>
+      </div>
+      <div class="token-card now-big" style="margin-bottom:12px">
+        <div class="head"><span class="lbl">Now Serving</span><span id="docStatus"></span></div>
+        <div class="num" id="nowNumber">–</div>
+        <div class="muted small" id="nowSince" style="margin-top:6px"></div>
+        <div class="tiles3" style="margin-top:16px">
+          <div class="tile mint"><div class="t-ic"><i data-icon="users"></i></div><b id="stWaiting">0</b><span>waiting</span></div>
+          <div class="tile mint"><div class="t-ic"><i data-icon="clock"></i></div><b id="stAvg">–</b><span>min / patient</span></div>
+          <div class="tile mint"><div class="t-ic"><i data-icon="eye"></i></div><b id="stDone">0</b><span>seen today</span></div>
+        </div>
+        <p class="muted small" id="nextLine" style="margin:12px 0 0"></p>
+      </div>
+      <div id="liveBanner"></div>
+      <div id="liveMine"></div>
+      <button class="btn block lg" data-goto="book" style="margin-top:12px"><i data-icon="calendar"></i>Book a token</button>
+    </section>
+
+    <!-- BOOK -->
+    <section id="tab-book" class="hidden">
+      <div class="card">
+        <div class="row"><h2 class="grow" style="margin:0">Book today's slot</h2><span class="pill" id="todayPill">Today</span></div>
+        <p class="muted small" style="margin:4px 0 0">Booking opens daily for the same day. Check every morning.</p>
+        <label>Doctor</label>
+        <select id="bookDoctor"></select>
+        <div id="bookState"></div>
+        <label id="slotLabel">Time slot</label>
+        <div id="slots"></div>
+        <div id="slotSummary"></div>
+        <form id="bookForm">
+          <label for="bName">Patient name *</label>
+          <input id="bName" required maxlength="60" autocomplete="name">
+          <label for="bPhone">Mobile number *</label>
+          <input id="bPhone" required inputmode="tel" maxlength="14" placeholder="10-digit mobile" autocomplete="tel">
+          <label for="bReason">Reason for visit</label>
+          <div class="reason-chips" id="reasonChips"></div>
+          <div class="row">
+            <div style="width:90px"><label for="bAge">Age</label><input id="bAge" inputmode="numeric" maxlength="3"></div>
+            <div class="grow"><label for="bReason">Or type reason</label><input id="bReason" maxlength="120" placeholder="optional"></div>
+          </div>
+          <label for="bTravel">Ghar se clinic pahunchne mein kitna time lagta hai?</label>
+          <select id="bTravel">
+            <option value="">Batana nahi hai</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option>
+            <option value="20">20 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">1 hour</option><option value="90">1.5 hours</option>
+          </select>
+          <p class="muted small" style="margin:4px 0 0">We'll tell you exactly when to leave home, even if the doctor gets delayed.</p>
+          <div class="error" id="bookErr"></div>
+          <button class="btn block lg" style="margin-top:16px" id="bookBtn"><i data-icon="ticket"></i>Get token</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- MY TOKENS -->
+    <section id="tab-mine" class="hidden">
+      <div id="mineList" style="display:flex;flex-direction:column;gap:12px"></div>
+      <details class="card find" style="margin-top:12px">
+        <summary><i data-icon="chevronRight"></i><span><b>Booked on another phone?</b><br><span class="muted small">Find your token</span></span></summary>
+        <form id="findForm">
+          <label>Mobile number</label><input id="fPhone" inputmode="tel" required>
+          <label>Today's token number</label><input id="fNum" inputmode="numeric" required>
+          <div class="error" id="findErr"></div>
+          <button class="btn soft block" style="margin-top:14px">Find</button>
+        </form>
+      </details>
+    </section>
+
+    <!-- ASSISTANT -->
+    <section id="tab-chat" class="hidden">
+      <div class="card p-chat">
+        <div class="ai-head"><span id="aiBadge"></span><h2>Assistant</h2><span class="beta" id="aiPill">Beta</span></div>
+        <div class="ai-chips">
+          <button class="chip"><i data-icon="clock"></i>Mera token kab aayega?</button>
+          <button class="chip"><i data-icon="ticket"></i>Abhi kaun sa token chal raha hai?</button>
+          <button class="chip"><i data-icon="calendar"></i>Kal ka token book karna hai</button>
+          <button class="chip"><i data-icon="alarm"></i>Doctor ki timing?</button>
+        </div>
+        <div class="chat-msgs" id="chatMsgs"><div class="orb" id="orb"></div></div>
+        <p class="muted small" style="margin:8px 2px 0">This assistant helps with bookings and timings only – it is not a doctor and cannot give medical advice. Emergency? Call <b>112</b>.</p>
+        <form class="chat-input" id="chatForm"><input id="chatInput" placeholder="Hindi ya English mein poochein…" autocomplete="off"><button class="send-btn" aria-label="Send"><i data-icon="send"></i></button></form>
+      </div>
+    </section>
+  </main>
+
+  <nav class="ptabs">
+    <button data-tab="live"><span class="ic-wrap"><i data-icon="tv"></i></span>Live</button>
+    <button data-tab="book"><span class="ic-wrap"><i data-icon="calendar"></i></span>Book</button>
+    <button data-tab="mine"><span class="ic-wrap"><i data-icon="ticket"></i></span>My Token</button>
+    <button data-tab="chat"><span class="ic-wrap"><i data-icon="sparkles"></i></span>Assistant</button>
+  </nav>
+
+  <div id="alertBanner" class="alert-banner hidden"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/icons.js"></script>
+  <script src="/common.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

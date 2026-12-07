@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08423c">
+  <title>Doctor Dashboard</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- LOGIN -->
+  <div id="loginView" class="login-wrap hidden">
+    <div class="card login-card">
+      <div class="brand" style="padding:0 0 14px"><div class="logo"><i data-icon="plus"></i></div><div><b style="color:var(--ink)" class="clinicName">Clinic</b><span class="muted">Token &amp; Patient Management</span></div></div>
+      <h2>Doctor login</h2>
+      <form id="loginForm">
+        <label>Doctor</label><select id="loginDoctor"></select>
+        <label>PIN</label><input id="loginPin" type="password" inputmode="numeric" required autocomplete="current-password">
+        <div class="error" id="loginErr"></div>
+        <button class="btn block lg" style="margin-top:16px">Login</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- DASHBOARD -->
+  <div id="dashView" class="shell hidden">
+    <aside class="sidebar">
+      <div class="brand"><div class="logo"><i data-icon="plus"></i></div><div><b class="clinicName">Our Clinic</b><span>Token &amp; Patient Management</span></div></div>
+      <nav class="nav" id="nav">
+        <button data-nav="dashboard" class="active"><i data-icon="home"></i><span>Dashboard</span></button>
+        <button data-nav="queue"><i data-icon="ticket"></i><span>Queue</span><em class="count" id="navCount">0</em></button>
+        <button data-nav="appointments"><i data-icon="calendar"></i><span>Appointments</span></button>
+        <button data-nav="patients"><i data-icon="users"></i><span>Patients</span></button>
+        <button data-nav="reports"><i data-icon="chart"></i><span>Reports</span></button>
+        <button data-nav="settings"><i data-icon="settings"></i><span>Settings</span></button>
+      </nav>
+      <div class="ai-promo">
+        <span style="color:#7ee8d2"><i data-icon="sparkle"></i></span>
+        <b>AI Assistant</b>
+        <p>Get quick summaries, queue insights &amp; more.</p>
+        <button class="btn" id="tryAi">Try now <i data-icon="arrowRight"></i></button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topnav">
+        <label class="date-pill" style="margin:0"><i data-icon="calendar"></i><span id="dateText">Today</span><i data-icon="chevronDown"></i><input type="date" id="topDate"></label>
+        <span class="grow"></span>
+        <button class="leave-toggle" id="leaveBtn" title="Mark leave for today"><span class="sw"><i></i></span><span id="leaveText">On duty today</span></button>
+        <span class="live-pill live" id="livePill"><span class="dot"></span>Live</span>
+        <div style="position:relative">
+          <button class="icon-btn" id="bellBtn" title="Alerts sent"><i data-icon="bell"></i><span class="badge-dot hidden" id="bellDot"></span></button>
+          <div class="menu hidden" id="bellMenu"><div class="small muted" style="padding:8px 12px 4px;font-weight:600">Recent patient alerts</div><div class="notif-list" id="notifList"></div></div>
+        </div>
+        <div class="profile" id="profileBtn">
+          <div class="avatar" id="docInitials">DR</div>
+          <div><b id="docName">Doctor</b><small class="clinicName">Clinic</small></div>
+          <i data-icon="chevronDown"></i>
+          <div class="menu hidden" id="profileMenu">
+            <div style="padding:6px 12px 8px" id="statusLine"></div>
+            <a href="/display.html" target="_blank" id="tvLink"><i data-icon="tv"></i>TV display</a>
+            <a href="/" target="_blank"><i data-icon="users"></i>Patient app</a>
+            <button id="logoutBtn"><i data-icon="logout"></i>Logout</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="col">
+          <!-- Now serving -->
+          <section class="card now">
+            <div id="stethoSlot"></div>
+            <div id="pauseBanner"></div>
+            <div class="now-grid">
+              <div>
+                <div class="label">Now Serving</div>
+                <div class="num" id="nowNumber">–</div>
+                <div class="timer" id="nowTimer"></div>
+              </div>
+              <div id="nowPatient" style="padding-right:110px"></div>
+            </div>
+            <div class="controls">
+              <button class="btn call" id="nextBtn"><i data-icon="play"></i>Call Next<i data-icon="arrowRight"></i></button>
+              <button class="btn soft" id="doneBtn"><i data-icon="check"></i>Done</button>
+              <button class="btn soft" id="skipBtn" title="Patient not present – move back (grace) and call next"><i data-icon="skip"></i>Skip</button>
+              <button class="btn soft" id="pauseBtn"><i data-icon="pause"></i>Pause</button>
+              <div style="position:relative">
+                <button class="icon-btn" id="moreBtn" title="More"><i data-icon="moreV"></i></button>
+                <div class="menu hidden" id="moreMenu">
+                  <button data-more="walkin"><i data-icon="plus"></i>Add walk-in</button>
+                  <a id="tvLink2" href="/display.html" target="_blank"><i data-icon="tv"></i>Open TV display</a>
+                  <a id="qrLink" href="/qr.html" target="_blank"><i data-icon="ticket"></i>Print check-in QR</a>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Stats -->
+          <section class="card tiles-card">
+            <div class="tiles">
+              <div class="tile green"><div class="t-ic"><i data-icon="users"></i></div><b id="sWaiting">0</b><span>Waiting</span></div>
+              <div class="tile blue"><div class="t-ic"><i data-icon="eye"></i></div><b id="sDone">0</b><span>Seen</span></div>
+              <div class="tile purple"><div class="t-ic"><i data-icon="clock"></i></div><b id="sAvg">–</b><span>Avg time / patient</span></div>
+              <div class="tile orange"><div class="t-ic"><i data-icon="alarm"></i></div><b id="sFinish">–</b><span>Est. finish</span></div>
+              <div class="tile pink"><div class="t-ic"><i data-icon="calendar"></i></div><b id="sCap">–</b><span>Booked / Cap</span></div>
+            </div>
+          </section>
+
+          <!-- Queue table -->
+          <section class="card table-card" id="tableCard">
+            <div class="tabbar" id="subTabs">
+              <button class="tab active" data-v="waiting">Waiting (<span id="tWait">0</span>)</button>
+              <button class="tab" data-v="skipped">Skipped</button>
+              <button class="tab" data-v="done">Done</button>
+              <button class="tab" data-v="all">All</button>
+              <button class="tab" data-v="stats">Stats</button>
+              <span class="grow"></span>
+              <input class="search-input hidden" id="searchInput" placeholder="Search name or phone">
+              <label class="date-pill" style="margin:0"><span id="tableDate"></span><i data-icon="calendar"></i><input type="date" id="viewDate"></label>
+              <button class="icon-btn" id="searchBtn" title="Search"><i data-icon="search"></i></button>
+            </div>
+            <div id="panel"></div>
+          </section>
+        </div>
+
+        <!-- AI assistant -->
+        <aside class="card ai-panel" id="aiPanel">
+          <div class="ai-head"><span id="aiBadge"></span><h2>AI Assistant</h2><span class="beta" id="aiPill">Beta</span></div>
+          <div class="ai-chips" id="aiChips">
+            <button class="chip" data-q="Aaj ka summary do"><i data-icon="chart"></i>Today's summary</button>
+            <button class="chip" data-q="Kaun sabse zyada der se wait kar raha hai?"><i data-icon="clock"></i>Longest wait patients?</button>
+            <button class="chip" data-q="Aaj ki queue mein kis patient ke no-show hone ka risk zyada hai? Unki history dekho."><i data-icon="alert"></i>High no-show risk?</button>
+            <button class="chip" data-q="Agle 15 minute mein kaun kaun patients aayenge?"><i data-icon="settings"></i>Queue for next 15 min</button>
+          </div>
+          <div class="chat-msgs" id="chatMsgs"><div class="orb" id="orb"></div></div>
+          <form class="chat-input" id="chatForm"><input id="chatInput" placeholder="Ask anything..." autocomplete="off"><button class="send-btn" aria-label="Send"><i data-icon="send"></i></button></form>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="walkinDlg">
+    <h2>Add walk-in</h2>
+    <form id="walkinForm" method="dialog">
+      <label>Name *</label><input id="wName" required>
+      <div class="row"><div class="grow"><label>Phone</label><input id="wPhone" inputmode="tel"></div><div style="width:90px"><label>Age</label><input id="wAge" inputmode="numeric"></div></div>
+      <label>Reason</label><input id="wReason">
+      <div class="error" id="wErr"></div>
+      <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn soft" data-close="walkinDlg">Cancel</button><button class="btn" id="wSave">Add token</button></div>
+    </form>
+  </dialog>
+  <dialog id="pauseDlg">
+    <h2>Pause queue</h2>
+    <p class="muted small" style="margin-top:-4px">Patients waiting today get their new visiting time automatically.</p>
+    <label>Reason (shown to patients)</label>
+    <div class="choice" id="pauseReasons">
+      <button type="button" class="sel" data-v="Emergency patient">🚑 Emergency patient</button>
+      <button type="button" data-v="Important work">📞 Important work</button>
+      <button type="button" data-v="Doctor running late">⏰ Running late</button>
+      <button type="button" data-v="Short break">☕ Short break</button>
+    </div>
+    <input id="pauseNote" placeholder="Or type a reason" style="margin-top:8px">
+    <label>Expected time away</label>
+    <div class="choice" id="pauseMins">
+      <button type="button" data-v="5">5 min</button><button type="button" data-v="10">10 min</button><button type="button" class="sel" data-v="15">15 min</button>
+      <button type="button" data-v="20">20 min</button><button type="button" data-v="30">30 min</button><button type="button" data-v="45">45 min</button><button type="button" data-v="60">1 hr</button>
+      <button type="button" data-v="0">Not sure</button>
+    </div>
+    <div class="state-card" id="pausePreview" style="margin-top:14px"></div>
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn soft" data-close="pauseDlg">Cancel</button><button type="button" class="btn" id="pauseGo">Pause &amp; update patients</button></div>
+  </dialog>
+
+  <dialog id="leaveDlg">
+    <h2>Leave today?</h2>
+    <p id="leaveInfo" class="muted"></p>
+    <label>Reason (optional, shown to patients)</label><input id="leaveNote" placeholder="e.g. Out of station">
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn soft" data-close="leaveDlg">Cancel</button><button type="button" class="btn" style="background:var(--bad)" id="leaveGo">Mark leave today</button></div>
+  </dialog>
+
+  <dialog id="pinDlg">
+    <h2>Set a new PIN</h2>
+    <p class="muted small" style="margin-top:-4px">For patient privacy, please replace the default / weak PIN before using the dashboard. Use 6–8 digits that are not easy to guess.</p>
+    <form id="pinForm">
+      <label>New PIN</label><input id="pin1" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="8" required>
+      <label>Repeat new PIN</label><input id="pin2" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="8" required>
+      <div class="error" id="pinErr"></div>
+      <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn soft" id="pinLogout">Logout</button><button class="btn">Save PIN</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="histDlg"><div id="histBody"></div><div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn soft" data-close="histDlg">Close</button></div></dialog>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/icons.js"></script>
+  <script src="/common.js"></script>
+  <script src="/doctor.js"></script>
+</body>
+</html>
