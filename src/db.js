@@ -90,6 +90,13 @@ CREATE TABLE IF NOT EXISTS doctor_pauses (
 );
 CREATE INDEX IF NOT EXISTS idx_pauses_doc ON doctor_pauses(doctor_id, date);
 
+CREATE TABLE IF NOT EXISTS ui_events (
+  day TEXT NOT NULL,
+  name TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, name)
+);
+
 CREATE TABLE IF NOT EXISTS wa_sessions (
   phone TEXT PRIMARY KEY,
   state TEXT NOT NULL,

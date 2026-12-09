@@ -153,6 +153,16 @@ app.get('/api/doctors/:id/checkin-qr.svg', async (req, res) => {
   } catch (e) { res.status(404).end(); }
 });
 
+// ---------- usage counters (anonymous: event name + day only, no IP or patient data) ----------
+const UI_EVENTS = new Set(['open_app', 'view_book', 'view_visit', 'book_quick', 'book_form', 'book_fail', 'setup_on', 'checkin_tap', 'auto_checkin', 'qr_checkin', 'cancel', 'help_open', 'lang_switch', 'link_open']);
+app.post('/api/ev', express.text({ type: '*/*', limit: '1kb' }), rateLimit(120, 60_000, 'ev'), (req, res) => {
+  try {
+    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+    if (UI_EVENTS.has(body.e)) db.prepare('INSERT INTO ui_events(day,name,count) VALUES(?,?,1) ON CONFLICT(day,name) DO UPDATE SET count=count+1').run(T.today(), body.e);
+  } catch { /* ignore bad input */ }
+  res.status(204).end();
+});
+
 app.post('/api/book', rateLimit(10, 60_000), rateLimit(40, 24 * 3600_000, 'book-day'), wrap((req) => {
   const b = req.body || {};
   return queue.book({ doctorId: b.doctorId, date: T.today(), slot: b.slot, travelMin: b.travelMin, name: b.name, phone: b.phone, age: b.age, reason: b.reason, source: 'app' });
@@ -226,6 +236,20 @@ doc.post('/leave', wrap(async (req) => {
 doc.post('/walkin', wrap((req) => queue.book({ doctorId: req.doctorId, name: req.body.name, phone: req.body.phone, age: req.body.age, reason: req.body.reason, source: 'walkin' })));
 doc.put('/settings', wrap((req) => queue.updateDoctor(req.doctorId, req.body || {})));
 doc.get('/stats', wrap((req) => queue.stats(req.doctorId, Math.min(60, Number(req.query.days) || 7))));
+doc.get('/usage', wrap((req) => {
+  const since = T.addDays(T.today(), -13);
+  const rows = db.prepare('SELECT name, SUM(count) c FROM ui_events WHERE day >= ? GROUP BY name').all(since);
+  const m = Object.fromEntries(rows.map((r) => [r.name, r.c]));
+  const booked = (m.book_quick || 0) + (m.book_form || 0);
+  const checkins = (m.checkin_tap || 0) + (m.auto_checkin || 0) + (m.qr_checkin || 0);
+  return {
+    counts: m,
+    bookingSuccess: m.view_book ? Math.round((booked / m.view_book) * 100) : null,          // % of booking screens that ended in a booking
+    oneTapShare: booked ? Math.round(((m.book_quick || 0) / booked) * 100) : null,            // % of bookings done with one tap
+    alertsOn: m.view_visit ? Math.round(((m.setup_on || 0) / Math.max(1, booked)) * 100) : null,
+    autoCheckinShare: checkins ? Math.round((((m.auto_checkin || 0) + (m.qr_checkin || 0)) / checkins) * 100) : null,
+  };
+}));
 doc.get('/history', wrap((req) => queue.patientHistory(req.doctorId, req.query.phone)));
 doc.get('/notifications', wrap((req) => db.prepare(`SELECT n.type, n.channel, n.message, n.ok, n.created_at, t.number, t.patient_name
   FROM notifications n JOIN tokens t ON t.id = n.token_id WHERE t.doctor_id = ? ORDER BY n.id DESC LIMIT 20`).all(req.doctorId)));

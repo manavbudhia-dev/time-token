@@ -304,7 +304,7 @@ function tokenView(t, ctx = null) {
     instructions: specialties.specialtyInfo(d).instructions, clinicType: specialties.specialtyInfo(d).type,
     arrived: Boolean(t.arrived_at), bumps: t.bumps || 0, graceMax: d.grace_max, graceShift: d.grace_shift,
     travelMin: t.travel_min, leaveSent: Boolean(t.notified_leave),
-    ...(() => { const lp = e && t.status === 'waiting' ? leavePlan(d, t, e) : null; return { leaveByText: lp ? T.fmtTime(lp.leaveAt) : null, leaveHold: lp ? lp.hold : null, allowanceMin: lp ? lp.allowance : 0 }; })(),
+    ...(() => { const lp = e && t.status === 'waiting' ? leavePlan(d, t, e) : null; return { leaveByText: lp ? T.fmtTime(lp.leaveAt) : null, leaveByAt: lp ? lp.leaveAt.toISOString() : null, leaveHold: lp ? lp.hold : null, allowanceMin: lp ? lp.allowance : 0 }; })(),
     bookedEtaText: t.est_time ? T.fmtTime(new Date(t.est_time)) : null,
     originalTimeText: t.est_time ? T.fmtTime(new Date(t.est_time)) : null,
     delayMin: e ? delayOf(t, e) : 0,

@@ -3,7 +3,6 @@ hydrateIcons();
 $('#docInitials').innerHTML = icon('user');
 $('#aiBadge').innerHTML = AI_BADGE;
 $('#orb').innerHTML = AI_BADGE;
-$('#stethoSlot').innerHTML = STETHOSCOPE;
 
 const socket = io();
 let session = store.get('docSession', null);
@@ -50,7 +49,6 @@ function startDash() {
   setDate(viewDate);
   socket.emit('watch_doctor', me.id);
   load();
-  loadNotifs();
 }
 
 const dapi = (path, opts = {}) => api(`/api/doctor${path}`, { ...opts, auth: session }).catch((e) => {
@@ -77,74 +75,60 @@ $('#pinForm').addEventListener('submit', async (e) => {
 document.addEventListener('click', (e) => { const c = e.target.closest('[data-close]'); if (c) document.getElementById(c.dataset.close).close(); });
 
 let loadTimer = null;
-function scheduleLoad() { clearTimeout(loadTimer); loadTimer = setTimeout(() => { load(); loadNotifs(); }, 150); }
+function scheduleLoad() { clearTimeout(loadTimer); loadTimer = setTimeout(() => { load(); }, 150); }
 socket.on('state', (s) => { if (me && s.doctor.id === me.id) { me = { ...me, ...s.doctor }; scheduleLoad(); } });
-socket.on('connect', () => { $('#livePill').style.opacity = 1; if (me) socket.emit('watch_doctor', me.id); });
-socket.on('disconnect', () => { $('#livePill').style.opacity = 0.4; });
+socket.on('connect', () => { if (me) socket.emit('watch_doctor', me.id); });
 
 async function load() {
   data = await dapi(`/queue?date=${viewDate}`);
   render();
 }
 
-function setDate(date) {
-  viewDate = date || config.today;
-  $('#topDate').value = $('#viewDate').value = viewDate;
-  $('#topDate').max = $('#viewDate').max = config.today;
-  $('#dateText').textContent = `${viewDate === config.today ? 'Today' : 'History'}, ${longDate(viewDate)}`;
-  $('#tableDate').textContent = shortDate(viewDate);
-}
-['#topDate', '#viewDate'].forEach((s) => $(s).addEventListener('change', (e) => { setDate(e.target.value); load(); }));
+function setDate(date) { viewDate = date || config.today; }   // the simple dashboard always shows today
 
 // ---------- render ----------
 function render() {
   const s = data.state;
   me = { ...me, ...s.doctor };
   $('#docName').textContent = me.name;
-  $('#statusLine').innerHTML = statusPill(me);
-  $('#pauseBtn').innerHTML = me.status === 'paused' ? `${icon('play')}Resume` : `${icon('pause')}Pause`;
+  $('#pauseBtn').innerHTML = me.status === 'paused' ? `${icon('play')}Doctor is back` : `${icon('pause')}Doctor busy`;
   $('#leaveBtn').classList.toggle('on', !!me.on_leave);
   $('#leaveText').textContent = me.on_leave ? 'On leave today' : 'On duty today';
   const p = me.pause;
   $('#pauseBanner').innerHTML = me.on_leave
-    ? `<div class="pause-banner bad">${icon('calendar')}<span class="grow"><b>You are on leave today.</b> Bookings are closed and patients were informed.</span><button class="btn sm white" id="undoLeave">Back on duty</button></div>`
-    : p ? `<div class="pause-banner">${icon('pause')}<span class="grow"><b>Paused: ${esc(p.note || 'Away')}</b> · ${p.untilText ? (p.minsLeft >= 0 ? `back by ${esc(p.untilText)} (${p.minsLeft} min left)` : `<span style="color:var(--bad)">${-p.minsLeft} min over ${esc(p.untilText)}</span> – times keep shifting`) : 'no return time set – times keep shifting'}</span>
-        <button class="btn sm white" data-extend="10">+10 min</button><button class="btn sm" id="resumeBtn">${icon('play')}Resume</button></div>` : '';
+    ? `<div class="pause-banner bad">${icon('calendar')}<span class="grow"><b>On leave today.</b> Bookings are closed.</span><button class="btn white" id="undoLeave">Back on duty</button></div>`
+    : p ? `<div class="pause-banner">${icon('pause')}<span class="grow"><b>Doctor busy</b> · ${esc(p.note || '')}${p.untilText ? ` · back ~${esc(p.untilText)}` : ''}</span>
+        <button class="btn white" data-extend="10">+10 min</button><button class="btn" id="resumeBtn">${icon('play')}Doctor is back</button></div>` : '';
   $('#navCount').textContent = s.counts.waiting;
-  $('#tWait').textContent = data.tokens.filter((t) => t.status === 'waiting').length;
+  const waitingList = data.tokens.filter((t) => t.status === 'waiting');
+  $('#tWait').textContent = waitingList.length;
 
-  const todayView = viewDate === config.today;
-  const serving = todayView ? data.tokens.find((t) => t.status === 'serving') : null;
+  const serving = data.tokens.find((t) => t.status === 'serving');
   $('#nowNumber').textContent = serving ? `#${serving.number}` : '–';
-
   const focused = document.activeElement;
   const typing = focused && focused.id === 'noteBox' && serving && focused.dataset.id === String(serving.id);
   if (!typing) {
     $('#nowPatient').innerHTML = serving ? `
-      <h2>${esc(serving.patient_name)}${serving.age ? ` <small>• ${serving.age} yrs</small>` : ''}</h2>
-      <div class="meta">
-        <span class="pill">${esc(serving.source === 'app' ? 'App' : serving.source === 'walkin' ? 'Walk-in' : 'AI')}</span>
-        ${serving.phone ? `<span>${icon('phone')} ${esc(serving.phone)}</span><a href="#" data-hist="${esc(serving.phone)}">History</a>` : ''}
-      </div>
-      ${serving.reason ? `<div style="font-size:14px"><b>Reason:</b> ${esc(serving.reason)}</div>` : ''}
-      <div class="note-box">${icon('pencil')}<textarea id="noteBox" rows="1" placeholder="Quick notes (auto-saved)" data-id="${serving.id}">${esc(serving.notes || '')}</textarea></div>`
-      : `<h2 style="color:var(--muted);font-weight:600">${todayView ? (s.counts.waiting ? 'Ready for the next patient' : 'No patients waiting') : `Bookings for ${esc(fmtDate(viewDate))}`}</h2>
-         <p class="muted" style="margin:6px 0 0">${todayView ? (s.counts.waiting ? `Press <b>Call Next</b> to call token #${s.nextNumbers[0]}.` : 'New bookings will appear here live.') : 'Switch the date back to today to run the queue.'}</p>`;
+      <h2>${esc(serving.patient_name)}${serving.age ? ` <small>· ${serving.age} yrs</small>` : ''}</h2>
+      ${serving.reason ? `<p class="d-reason">${esc(serving.reason)}</p>` : ''}
+      ${serving.phone ? `<a href="#" class="small" data-hist="${esc(serving.phone)}">Past visits</a>` : ''}
+      <div class="note-box">${icon('pencil')}<textarea id="noteBox" rows="1" placeholder="Notes (saved automatically)" data-id="${serving.id}">${esc(serving.notes || '')}</textarea></div>`
+      : `<h2 class="muted" style="font-weight:600">${me.on_leave ? 'On leave' : s.counts.waiting ? 'Nobody inside' : 'No patients waiting'}</h2>`;
   }
   updateTimer();
-  $('#nextBtn').disabled = !todayView || me.on_leave || (!s.counts.waiting && !serving);
-  $('#pauseBtn').disabled = !todayView || me.on_leave;
-  const behind = todayView && s.delayMin ? s.delayMin : 0;
-  $('#nowTimer').insertAdjacentHTML('afterend', '');
-  $('#behind')?.remove();
-  if (todayView && s.counts.waiting && !me.on_leave) $('#nowTimer').insertAdjacentHTML('afterend', behind >= 5 ? `<div class="behind" id="behind">${icon('alarm')}${behind} min behind</div>` : behind <= -5 ? `<div class="behind ok" id="behind">${icon('check')}${-behind} min ahead</div>` : `<div class="behind ok" id="behind">${icon('check')}On time</div>`);
-  $('#doneBtn').disabled = !serving; $('#skipBtn').disabled = !serving;
 
-  $('#sWaiting').textContent = s.counts.waiting;
-  $('#sDone').textContent = s.counts.done;
-  $('#sAvg').textContent = `${data.avg} min`;
-  $('#sFinish').textContent = data.finishText;
-  $('#sCap').textContent = `${s.counts.total - s.counts.cancelled}/${s.capacity}`;
+  // one big button: says exactly who comes next
+  const next = waitingList.find((t) => t.arrived_at) || waitingList[0];
+  $('#nextLabel').textContent = next ? `Next patient · #${next.number} ${next.patient_name}` : serving ? 'Finish this patient' : 'No one waiting';
+  $('#nextBtn').disabled = me.on_leave || (!next && !serving);
+  $('#pauseBtn').disabled = me.on_leave;
+  $('#pauseBtn').classList.toggle('hidden', me.status === 'paused');   // the banner already has "Doctor is back"
+  $('#skipBtn').disabled = !serving;
+
+  // one plain summary line instead of tiles
+  const behind = s.delayMin || 0;
+  const pace = behind >= 5 ? `<b class="late">${behind} min late</b>` : '<b class="ontime">On time</b>';
+  $('#summaryLine').innerHTML = me.on_leave ? '' : `${s.counts.waiting} waiting · ${s.counts.done} seen · ${pace}${s.counts.waiting ? ` · last patient ~${esc(data.finishText)}` : ''}`;
   renderPanel();
 }
 
@@ -157,45 +141,61 @@ function updateTimer() {
 }
 setInterval(updateTimer, 15000);
 
-const STATUS_PILL = { waiting: 'ok', serving: 'blue', done: 'grey', skipped: 'warn', cancelled: 'bad' };
 const SOURCE = { app: 'App', walkin: 'Walk-in', ai: 'AI', whatsapp: 'WhatsApp' };
+
+function statusChip(t) {
+  if (t.status === 'serving') return '<span class="chip-s in">Inside</span>';
+  if (t.status === 'done') return `<span class="chip-s grey">Seen ${esc((t.done_at || '').slice(11, 16))}</span>`;
+  if (t.status === 'cancelled') return '<span class="chip-s bad">Cancelled</span>';
+  if (t.status === 'skipped') return '<span class="chip-s bad">Missed turn</span>';
+  if (t.arrived_at) return '<span class="chip-s here">✓ Here</span>';
+  if (t.notified_leave) return '<span class="chip-s way">On the way</span>';
+  return '<span class="chip-s grey">Not here yet</span>';
+}
 
 function row(t) {
   const menu = [];
-  if (t.phone) menu.push(`<button data-hist="${esc(t.phone)}">${icon('history')}Visit history</button>`);
-  if (['skipped', 'cancelled'].includes(t.status) && viewDate === config.today) menu.push(`<button data-recall="${t.id}">${icon('undo')}Recall to front</button>`);
-  if (['waiting', 'skipped'].includes(t.status) && viewDate === config.today) menu.push(t.arrived_at ? `<button data-arrived="${t.id}" data-on="0">${icon('x')}Mark not arrived</button>` : `<button data-arrived="${t.id}" data-on="1">${icon('check')}Mark arrived</button>`);
-  if (t.status === 'waiting') menu.push(`<button data-cancel="${t.id}" style="color:var(--bad)">${icon('x')}Cancel token</button>`);
+  if (t.phone) menu.push(`<button data-hist="${esc(t.phone)}">${icon('history')}Past visits</button>`);
+  if (t.arrived_at && ['waiting', 'skipped'].includes(t.status)) menu.push(`<button data-arrived="${t.id}" data-on="0">${icon('x')}Not here</button>`);
+  if (t.status === 'waiting') menu.push(`<button data-cancel="${t.id}" style="color:var(--bad)">${icon('x')}Cancel</button>`);
+  // one obvious action per row
+  const main = t.status === 'waiting' && !t.arrived_at ? `<button class="btn soft sm" data-arrived="${t.id}" data-on="1">Mark here</button>`
+    : t.status === 'skipped' ? `<button class="btn soft sm" data-recall="${t.id}">Call back</button>` : '';
   return `<tr class="${t.status}">
-    <td class="tok">#${t.number}${t.slot_start ? `<div class="sub" style="font-weight:500">${esc(t.slot_start)}</div>` : ''}</td>
-    <td><div class="pt"><div class="avatar ${avClass(t.patient_name)}">${esc(initials(t.patient_name))}</div>
-      <div><div style="font-weight:600">${esc(t.patient_name)}${t.age ? ` <span class="sub">${t.age}y</span>` : ''}</div><div class="sub">${esc(t.reason || '—')}</div></div></div></td>
-    <td>${t.phone ? `${esc(t.phone)}<br><a href="#" data-hist="${esc(t.phone)}" class="small">History</a>` : '<span class="muted">—</span>'}</td>
-    <td><span class="pill ${STATUS_PILL[t.status] || ''}">${esc(t.status[0].toUpperCase() + t.status.slice(1))}</span> <span class="sub">${esc(SOURCE[t.source] || t.source)}</span>
-      ${['waiting', 'skipped'].includes(t.status) ? `<div style="margin-top:4px">${t.arrived_at ? `<span class="arr yes">${icon('check')}Arrived ${esc(t.arrived_at.slice(11, 16))}</span>` : `<span class="arr no">Not here${t.travel_min ? ` · ${t.travel_min}m away` : ''}</span>`}${t.bumps ? ` <span class="arr late">Late ×${t.bumps}</span>` : ''}</div>` : ''}</td>
-    <td>${t.eta ? `<b>${esc(t.eta.etaText)}</b><div class="sub">${t.eta.ahead} ahead</div>` : t.done_at ? `<span class="sub">done ${esc(t.done_at.slice(11, 16))}</span>` : '<span class="muted">—</span>'}</td>
-    <td style="white-space:nowrap">${t.status === 'waiting' ? `<button class="btn danger sm" data-cancel="${t.id}">Cancel</button>` : ['skipped', 'cancelled'].includes(t.status) && viewDate === config.today ? `<button class="btn soft sm" data-recall="${t.id}">Recall</button>` : ''}
+    <td class="tok">#${t.number}</td>
+    <td><div style="font-weight:700;font-size:15px">${esc(t.patient_name)}${t.age ? ` <span class="sub">${t.age}y</span>` : ''}</div><div class="sub">${esc(t.reason || SOURCE[t.source] || '')}</div></td>
+    <td>${statusChip(t)}</td>
+    <td>${t.eta ? `<b>${esc(t.eta.etaText)}</b>` : '<span class="muted">—</span>'}</td>
+    <td style="white-space:nowrap;text-align:right">${main}
       ${menu.length ? `<span class="row-more"><button class="icon-btn" data-rowmenu>${icon('moreH')}</button><div class="menu hidden">${menu.join('')}</div></span>` : ''}</td></tr>`;
 }
 
 function renderPanel() {
   const p = $('#panel');
-  if (view === 'stats') return renderStats(p);
-  if (view === 'settings') return renderSettings(p);
   const q = search.toLowerCase();
-  const list = data.tokens.filter((t) => (view === 'all' || t.status === view) && (!q || t.patient_name.toLowerCase().includes(q) || (t.phone || '').includes(q)));
+  const inView = (t) => (view === 'done' ? t.status === 'done' : ['waiting', 'skipped'].includes(t.status));
+  const list = data.tokens.filter((t) => (q ? true : inView(t)) && (!q || t.patient_name.toLowerCase().includes(q) || (t.phone || '').includes(q) || String(t.number) === q.replace('#', '')))
+    .sort((a, b) => (a.status === 'skipped') - (b.status === 'skipped'));
   p.innerHTML = list.length
-    ? `<div style="overflow-x:auto"><table><thead><tr><th>#</th><th>Patient</th><th>Phone</th><th>Status</th><th>ETA</th><th>Actions</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`
-    : `<p class="muted" style="padding:14px 4px">No ${view === 'all' ? '' : view} tokens${q ? ' matching your search' : ''} for ${esc(fmtDate(viewDate))}.</p>`;
+    ? `<div style="overflow-x:auto"><table class="simple"><thead><tr><th>Token</th><th>Patient</th><th>Status</th><th>Time</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`
+    : `<p class="muted" style="padding:18px 6px;font-size:15px">${q ? 'No patient found.' : view === 'done' ? 'No one seen yet today.' : 'No one waiting. New bookings appear here by themselves.'}</p>`;
 }
 
 async function renderStats(p) {
   p.innerHTML = '<p class="muted">Loading…</p>';
-  const rows = await dapi('/stats?days=14');
-  if (!rows.length) { p.innerHTML = '<p class="muted" style="padding:14px 4px">No data yet.</p>'; return; }
+  const [rows, usage, alerts] = await Promise.all([dapi('/stats?days=14'), dapi('/usage').catch(() => null), dapi('/notifications').catch(() => [])]);
+  const usageHtml = usage ? `<h3 style="margin-top:22px">How patients use the app (14 days)</h3>
+    <div class="tiles" style="grid-template-columns:repeat(4,1fr)">
+      <div class="tile green"><b>${usage.bookingSuccess ?? '–'}%</b><span>open booking → booked</span></div>
+      <div class="tile blue"><b>${usage.oneTapShare ?? '–'}%</b><span>booked with one tap</span></div>
+      <div class="tile purple"><b>${usage.alertsOn ?? '–'}%</b><span>turned on alerts</span></div>
+      <div class="tile orange"><b>${usage.autoCheckinShare ?? '–'}%</b><span>checked in automatically</span></div>
+    </div>` : '';
+  const alertsHtml = `<h3 style="margin-top:22px">Recent messages to patients</h3><div class="notif-list" style="max-height:260px;border:1px solid var(--line);border-radius:12px">${alerts.length ? alerts.map((n) => `<div><b>#${n.number} ${esc(n.patient_name)}</b> · <span class="muted">${esc(n.created_at.slice(11, 16))}</span><br>${esc(n.message)}</div>`).join('') : '<div class="muted">No messages yet.</div>'}</div>`;
+  if (!rows.length) { p.innerHTML = `<h2>Reports</h2><p class="muted" style="padding:14px 4px">No data yet.</p>${usageHtml}${alertsHtml}`; return; }
   const max = Math.max(...rows.map((r) => r.total), 1);
   const tot = rows.reduce((a, r) => ({ done: a.done + r.done, total: a.total + r.total, walkins: a.walkins + r.walkins, skipped: a.skipped + r.skipped }), { done: 0, total: 0, walkins: 0, skipped: 0 });
-  p.innerHTML = `
+  p.innerHTML = `<h2>Reports</h2>
     <div class="tiles" style="grid-template-columns:repeat(4,1fr);margin-top:6px">
       <div class="tile blue"><b>${tot.done}</b><span>Seen (14 days)</span></div>
       <div class="tile pink"><b>${tot.total ? Math.round((tot.skipped / tot.total) * 100) : 0}%</b><span>No-show</span></div>
@@ -205,7 +205,7 @@ async function renderStats(p) {
     <div class="bars">${rows.map((r) => `<div style="height:${(r.total / max) * 100}%" title="${r.date}: ${r.done}/${r.total}"><span>${r.total}</span></div>`).join('')}</div>
     <div class="bar-labels">${rows.map((r) => `<span>${r.date.slice(8)}</span>`).join('')}</div>
     <div style="overflow-x:auto"><table style="margin-top:12px"><thead><tr><th>Date</th><th>Total</th><th>Seen</th><th>Skipped</th><th>Walk-in</th><th>Avg consult</th><th>Avg wait</th></tr></thead>
-    <tbody>${rows.slice().reverse().map((r) => `<tr><td>${esc(fmtDate(r.date))}</td><td>${r.total}</td><td>${r.done}</td><td>${r.skipped}</td><td>${r.walkins}</td><td>${r.avg_min ?? '–'} min</td><td>${r.avg_wait_min ?? '–'} min</td></tr>`).join('')}</tbody></table></div>`;
+    <tbody>${rows.slice().reverse().map((r) => `<tr><td>${esc(fmtDate(r.date))}</td><td>${r.total}</td><td>${r.done}</td><td>${r.skipped}</td><td>${r.walkins}</td><td>${r.avg_min ?? '–'} min</td><td>${r.avg_wait_min ?? '–'} min</td></tr>`).join('')}</tbody></table></div>${usageHtml}${alertsHtml}`;
 }
 
 let SPECIALTIES = null;
@@ -295,21 +295,17 @@ function setView(v) {
   renderPanel();
 }
 
-// ---------- sidebar navigation ----------
-$('#nav').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-nav]'); if (!b) return;
-  $$('#nav button').forEach((x) => x.classList.toggle('active', x === b));
-  const n = b.dataset.nav;
-  if (n === 'dashboard') { if (viewDate !== config.today) { setDate(config.today); load(); } setView('waiting'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  if (n === 'queue') { if (viewDate !== config.today) { setDate(config.today); load(); } setView('waiting'); }
-  if (n === 'appointments') { if (viewDate !== config.today) { setDate(config.today); load().then(() => setView('all')); } else setView('all'); }
-  if (n === 'patients') setView('all');
-  if (n === 'reports') setView('stats');
-  if (n === 'settings') setView('settings');
-  $('#tableCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
-function addDaysStr(date, n) { const d = new Date(`${date}T00:00:00`); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }
-$('#tryAi').addEventListener('click', () => { $('#aiPanel').scrollIntoView({ behavior: 'smooth' }); $('#chatInput').focus(); });
+// ---------- sidebar: Today / Reports / Settings ----------
+function showPage(n) {
+  $$('#nav button').forEach((x) => x.classList.toggle('active', x.dataset.nav === n));
+  $('#todayView').classList.toggle('hidden', n !== 'today');
+  $('#otherView').classList.toggle('hidden', n === 'today');
+  if (n === 'reports') renderStats($('#otherPanel'));
+  if (n === 'settings') renderSettings($('#otherPanel'));
+  window.scrollTo({ top: 0 });
+}
+$('#nav').addEventListener('click', (e) => { const b = e.target.closest('button[data-nav]'); if (b) showPage(b.dataset.nav); });
+$('#profileMenu').addEventListener('click', (e) => { const b = e.target.closest('[data-page]'); if (b) { closeMenus(); showPage(b.dataset.page); } });
 
 // ---------- actions ----------
 // One action at a time: a second click while the first is still running is ignored.
@@ -317,7 +313,7 @@ let busy = false;
 async function act(path, body) {
   if (busy) return;
   busy = true;
-  const btns = ['#nextBtn', '#doneBtn', '#skipBtn', '#pauseBtn'].map((x) => $(x)).filter(Boolean);
+  const btns = ['#nextBtn', '#skipBtn', '#pauseBtn'].map((x) => $(x)).filter(Boolean);
   const prev = btns.map((b) => b.disabled);
   btns.forEach((b) => { b.disabled = true; });
   try { await dapi(path, { method: 'POST', body }); }
@@ -331,10 +327,9 @@ async function act(path, body) {
 // tell the server which patient we think is inside, so a stale screen can't finish the wrong one
 const servingId = () => { const t = data && viewDate === config.today && data.tokens.find((x) => x.status === 'serving'); return t ? t.id : 0; };
 $('#nextBtn').addEventListener('click', () => act('/next', { expect: servingId() }));
-$('#doneBtn').addEventListener('click', () => act('/done', { expect: servingId() }));
 $('#skipBtn').addEventListener('click', () => act('/skip', { expect: servingId() }));
 // ---------- pause (emergency / important work / running late / break) ----------
-const pauseSel = { note: 'Emergency patient', minutes: 15 };
+const pauseSel = { note: 'Emergency patient', minutes: 20 };
 function pickChoice(wrap, btn) { $$('button', wrap).forEach((b) => b.classList.toggle('sel', b === btn)); }
 function pausePreview() {
   const w = data ? data.tokens.filter((t) => t.status === 'waiting').length : 0;
@@ -350,10 +345,10 @@ $('#pauseGo').addEventListener('click', async () => {
   const note = $('#pauseNote').value.trim() || pauseSel.note;
   $('#pauseDlg').close();
   await act('/status', { status: 'paused', note, minutes: pauseSel.minutes || null });
-  toast('Queue paused – patients are getting their new time');
+  toast('Done – patients get their new time automatically');
 });
 document.addEventListener('click', (e) => {
-  if (e.target.closest('#resumeBtn')) act('/status', { status: 'available' }).then(() => toast('Resumed – visiting times recalculated'));
+  if (e.target.closest('#resumeBtn')) act('/status', { status: 'available' }).then(() => toast('Welcome back – times updated'));
   const ex = e.target.closest('[data-extend]'); if (ex) act('/pause/extend', { minutes: Number(ex.dataset.extend) });
   if (e.target.closest('#undoLeave')) act('/leave', { on: false }).then(() => toast('Back on duty – bookings open'));
 });
@@ -371,27 +366,27 @@ $('#leaveGo').addEventListener('click', async () => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea, select') || e.metaKey || e.ctrlKey) return;
-  if ((e.key === 'n' || e.key === 'N') && !$('#nextBtn').disabled) $('#nextBtn').click();
+  // N, → or PageDown (USB foot pedal / presenter clicker) = Next patient
+  if (['n', 'N', 'ArrowRight', 'PageDown'].includes(e.key) && !$('#nextBtn').disabled && $('#otherView').classList.contains('hidden')) { e.preventDefault(); $('#nextBtn').click(); }
 });
 
 $('#subTabs').addEventListener('click', (e) => { const b = e.target.closest('.tab'); if (b) setView(b.dataset.v); });
-$('#searchBtn').addEventListener('click', () => { const i = $('#searchInput'); i.classList.toggle('hidden'); if (!i.classList.contains('hidden')) i.focus(); else { i.value = ''; search = ''; renderPanel(); } });
-$('#searchInput').addEventListener('input', (e) => { search = e.target.value.trim(); if (['stats', 'settings'].includes(view)) setView('all'); else renderPanel(); });
+$('#searchInput').addEventListener('input', (e) => { search = e.target.value.trim(); renderPanel(); });
 
 // menus (profile, bell, more, row menus)
 function closeMenus(except) { $$('.menu').forEach((m) => { if (m !== except) m.classList.add('hidden'); }); }
 function toggleMenu(m) { const open = m.classList.contains('hidden'); closeMenus(m); m.classList.toggle('hidden', !open); }
 $('#profileBtn').addEventListener('click', (e) => { if (!e.target.closest('.menu')) toggleMenu($('#profileMenu')); });
-$('#bellBtn').addEventListener('click', () => { toggleMenu($('#bellMenu')); $('#bellDot').classList.add('hidden'); store.set('seenNotif', lastNotifAt); });
 $('#moreBtn').addEventListener('click', () => toggleMenu($('#moreMenu')));
 document.addEventListener('click', (e) => {
   const rm = e.target.closest('[data-rowmenu]');
   if (rm) { toggleMenu(rm.nextElementSibling); return; }
-  if (!e.target.closest('.menu, #profileBtn, #bellBtn, #moreBtn')) closeMenus();
+  if (!e.target.closest('.menu, #profileBtn, #moreBtn')) closeMenus();
 });
 $('#moreMenu').addEventListener('click', (e) => {
   const b = e.target.closest('[data-more]'); if (!b) return; closeMenus();
-  if (b.dataset.more === 'walkin') openWalkin();
+  if (b.dataset.more === 'done') act('/done', { expect: servingId() });
+  if (b.dataset.more === 'ai') $('#aiDlg').showModal();
 });
 
 document.addEventListener('click', async (e) => {
@@ -413,6 +408,7 @@ document.addEventListener('focusout', async (e) => {
   try { await dapi(`/note/${e.target.dataset.id}`, { method: 'POST', body: { notes: e.target.value } }); } catch (err) { toast(err.message); }
 });
 
+$('#walkinBtn2').addEventListener('click', () => openWalkin());
 function openWalkin() { $('#walkinForm').reset(); $('#wErr').textContent = ''; $('#walkinDlg').showModal(); }
 $('#walkinForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -421,17 +417,6 @@ $('#walkinForm').addEventListener('submit', async (e) => {
     $('#walkinDlg').close(); toast(`Walk-in token #${t.number} added`); load();
   } catch (err) { $('#wErr').textContent = err.message; }
 });
-
-// ---------- alerts sent (bell) ----------
-let lastNotifAt = '';
-async function loadNotifs() {
-  try {
-    const rows = await dapi('/notifications');
-    lastNotifAt = rows[0]?.created_at || '';
-    $('#bellDot').classList.toggle('hidden', !lastNotifAt || lastNotifAt === store.get('seenNotif', ''));
-    $('#notifList').innerHTML = rows.length ? rows.map((n) => `<div><b>#${n.number} ${esc(n.patient_name)}</b> · <span class="muted">${esc({ your_turn: 'Your turn', turn_soon: 'Turn soon', time_changed: 'New time', leave: 'Leave', late_moved: 'Moved back (late)', missed: 'Missed', leave_now: 'Leave home', enroute_hold: 'On the way – place held' }[n.type] || n.type)} via ${esc(n.channel)}${n.ok ? '' : ' (failed)'} · ${esc(n.created_at.slice(11, 16))}</span><br>${esc(n.message)}</div>`).join('') : '<div class="muted">No alerts sent yet.</div>';
-  } catch { /* ignore */ }
-}
 
 // ---------- AI ----------
 chatWidget({

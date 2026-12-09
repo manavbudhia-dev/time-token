@@ -2,6 +2,26 @@
 
 A live token system for doctors and patients. Patients book a token, see which number is being served right now, and get their approximate time. The app alerts them before their turn, leaving a buffer so they can reach the clinic. Doctors run the queue from a web dashboard, and both sides have an AI assistant.
 
+## Design: simple for every age group
+
+The smart parts (delays, pauses, exit-synced timing, auto check-in, grace moves) run underneath. People only see what to do next.
+
+**Patient app:** one screen, no tabs.
+- **Booking:** pick a time from big buttons (next 4 shown, "More times" for the rest) and tap **Book**. A returning patient is remembered on the phone, so the next booking is a **single tap** ("Book for Manav · Book 10 – 11 AM"). "Book for someone else" adds a family member.
+- **Visit card:** one large time, **one plain sentence** (e.g. "Relax at home. We'll message you when to leave." / "Please come to the clinic now." / "It's your turn!") and **one big button**, "I'm at the clinic". Internal states like doctor paused, holds or auto check-in are never shown; the time and sentence simply update.
+- **One-tap setup:** a single "Turn on" switches on both reminders and auto check-in. It is asked once and never nags.
+- **English / हिंदी** toggle. Large text (17px+), tap targets of 48–76px, high contrast. Help is a "?" button (assistant + find a booking from another phone).
+
+**Reception dashboard:**
+- One huge **"Next patient · #13 Ramesh"** button that names who comes next. Next to it: **Not here**, **Doctor busy** and **Walk-in**. Rarely used actions sit behind ⋮.
+- One summary line instead of tiles: "4 waiting · 12 seen · On time · last patient ~1:20 PM".
+- A plain list: token, name, a status chip (✓ Here / On the way / Not here yet / Missed turn), the time, and one obvious action per row ("Mark here", "Call back").
+- **Doctor busy** has 3 reasons and 4 durations, all big buttons.
+- Sidebar has only Today, Reports and Settings (also in the profile menu on phones). The AI assistant is in ⋮ → Ask AI.
+- Keyboard / clicker: **N**, **→** or **PageDown** = Next patient. A USB foot pedal or presenter clicker works out of the box.
+
+**Usage metrics (Reports → "How patients use the app"):** anonymous daily counters with no IP and no patient data. They show the share of booking screens that end in a booking, bookings done with one tap, patients who turn on alerts, and automatic check-ins, so you can see where people struggle.
+
 ## Features
 
 The core idea is **visiting time, not token number**. Every patient sees the time they should come, and that time is recalculated live whenever the doctor is late, handles an emergency, steps away for important work, or the queue moves faster or slower than planned.
