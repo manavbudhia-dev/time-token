@@ -35,11 +35,14 @@ function buildMessage(type, t, e, d, extra = {}) {
   if (type === 'late_moved') {
     return { title: `Token #${t.number} – aap clinic mein nahi the`, body: `Aapki baari aayi par aap check-in nahi the, isliye aapko ${extra.shift} patients baad rakha gaya hai${e ? ` – naya time approx ${e.etaText}` : ''}. Pahunchte hi app mein "Main pahunch gaya" dabayein ya reception pe batayein. (Grace ${extra.bumps}/${d.grace_max})` };
   }
+  if (type === 'enroute_hold') {
+    return { title: `Token #${t.number} – aapki jagah safe hai`, body: `Aap raste mein hain, isliye aapki baari ${extra.shift} patients aage kar di hai${e ? ` – naya time approx ${e.etaText}` : ''}. Aaraam se aayein, pahunchte hi check-in karein.` };
+  }
   if (type === 'missed') {
     return { title: `Token #${t.number} skip ho gaya`, body: `Aap time par nahi pahunche, isliye token skip ho gaya. Clinic pahunchkar reception pe batayein – doctor aapko phir se bula sakte hain.` };
   }
   if (type === 'leave_now') {
-    return { title: `Ghar se nikalne ka time – Token #${t.number}`, body: `Aapka visiting time approx ${e.etaText} hai. Clinic ~${t.travel_min} min door hai, kripya abhi niklein taaki ${d.buffer_min} min pehle pahunch jaayein.` };
+    return { title: `Ghar se nikalne ka time – Token #${t.number}`, body: `Queue chal rahi hai: aapse pehle ${e.ahead} patient hain, visiting time approx ${e.etaText}. Clinic ~${t.travel_min} min door hai – abhi niklein. Pahunchkar check-in karein.` };
   }
   if (type === 'leave') {
     return { title: `${d.name} aaj leave par hain`, body: `Token #${t.number} cancel ho gaya hai${d.status_note ? ' (' + d.status_note + ')' : ''}. Kal app check karke naya token le lijiye. Asuvidha ke liye khed hai.` };
@@ -49,8 +52,12 @@ function buildMessage(type, t, e, d, extra = {}) {
   if (type === 'time_changed') {
     const why = d.status === 'paused' ? (d.status_note ? `${d.status_note} ki wajah se` : 'break ki wajah se')
       : extra.notStarted ? 'clinic pahunchne mein' : 'consultations lambe chalne ki wajah se';
+    if (extra.later && extra.enRoute) {
+      // already told to leave home: don't make them rush or turn back – their place is protected
+      return { title: `Doctor thoda busy hain – aapki jagah safe hai`, body: `${d.name} ko ${why} der ho rahi hai. Token #${t.number}: naya time approx ${e.etaText} (pehle ${extra.oldText}). Agar nikal chuke hain to aaraam se aayein aur pahunchkar check-in karein – aapki baari nahi jaayegi.` };
+    }
     if (extra.later) {
-      return { title: `Naya visiting time: ${e.etaText}`, body: `${d.name} ko ${why} der ho rahi hai. Token #${t.number}: aapka naya time approx ${e.etaText} hai (pehle ${extra.oldText}), ${reachText}.` };
+      return { title: `Naya visiting time: ${e.etaText}`, body: `${d.name} ko ${why} der ho rahi hai. Token #${t.number}: aapka naya time approx ${e.etaText} hai (pehle ${extra.oldText}). Abhi ghar se na niklein – sahi samay pe hum batayenge.` };
     }
     return { title: `Time pehle ho gaya: ${e.etaText}`, body: `${d.name} jaldi free ho gaye / queue aage badh gayi. Token #${t.number}: aapka naya time approx ${e.etaText} hai (pehle ${extra.oldText}), ${reachText}.` };
   }
@@ -87,7 +94,8 @@ async function deliver(t, type, msg, payload) {
   const subs = db.prepare('SELECT * FROM push_subs WHERE token_id = ?').all(t.id);
   await Promise.all(subs.map(async (s) => {
     try {
-      await webpush.sendNotification(JSON.parse(s.sub_json), JSON.stringify({ ...payload, url: `/?token=${t.id}` }), { timeout: 8000, TTL: 3600 });
+      // urgency "high" asks the phone to deliver right away, even in battery-saving (Doze) mode
+      await webpush.sendNotification(JSON.parse(s.sub_json), JSON.stringify({ ...payload, url: `/?token=${t.id}` }), { timeout: 8000, TTL: 3600, urgency: 'high' });
       log(t.id, type, 'push', msg.body);
     } catch (err) {
       if (err.statusCode === 404 || err.statusCode === 410) db.prepare('DELETE FROM push_subs WHERE id=?').run(s.id);
@@ -115,6 +123,70 @@ async function deliver(t, type, msg, payload) {
 // This makes duplicate alerts impossible even if checks overlap.
 const claim = (sql, ...args) => db.prepare(sql).run(...args).changes === 1;
 
+// ---------- "live" lock-screen notification ----------
+// One notification per token (fixed tag) that is silently replaced as the visiting time / queue changes,
+// so the lock screen always shows the current state, even with the app closed.
+const LIVE_GAP_MS = 2 * 60_000;      // at most one silent update every 2 min (more often near the turn)
+const LIVE_WINDOW_MIN = 120;         // start the live card when the visit is within 2 hours
+const fmtWait = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${m % 60}m`);
+
+function liveState(d, t, e) {
+  if (t.status === 'serving') return { title: `Token #${t.number} – your turn now`, body: `Please go to ${d.name}'s cabin.`, final: true };
+  if (t.status === 'done') return { title: `Token #${t.number} – visit complete`, body: 'Thank you. Get well soon!', final: true };
+  if (t.status === 'cancelled') return { title: `Token #${t.number} – cancelled`, body: 'This booking is no longer active.', final: true };
+  if (t.status === 'skipped') return { title: `Token #${t.number} – turn missed`, body: 'Please tell the reception when you reach.', final: true };
+  if (!e) return null;
+  const arriveBy = new Date(new Date(e.eta).getTime() - (Number(d.buffer_min) || 0) * 60000);
+  const lp = t.travel_min ? queue.leavePlan(d, t, e) : null;
+  const where = t.arrived_at ? '✅ Checked in'
+    : t.notified_leave ? 'On the way – check in when you reach'
+    : lp && lp.hold ? "Don't leave yet – we'll tell you when"
+    : lp ? `Leave home by ${T.fmtTime(lp.leaveAt)}` : `Reach by ${T.fmtTime(arriveBy)}`;
+  const pause = d.status === 'paused' ? `⏸ ${d.status_note || 'Doctor away'} – times adjusted. ` : '';
+  return {
+    title: `Token #${t.number} · Visit ~${e.etaText}`,
+    body: `${pause}${e.ahead} ahead · ${fmtWait(e.waitMin)} wait · ${where}`,
+    final: false,
+  };
+}
+
+function pushLive(t, st, d) {
+  const subs = db.prepare('SELECT * FROM push_subs WHERE token_id = ?').all(t.id);
+  const payload = {
+    live: true, type: 'live', tokenId: t.id, number: t.number, title: st.title, body: st.body, final: st.final,
+    arrived: Boolean(t.arrived_at), key: t.access_key, url: `/?token=${t.id}`, doctor: d.name,
+  };
+  return Promise.all(subs.map((s) => webpush.sendNotification(JSON.parse(s.sub_json), JSON.stringify(payload), {
+    timeout: 8000, TTL: 900, urgency: st.final ? 'high' : 'normal',
+    topic: `live${t.id}`,                        // an undelivered older live update is replaced, not queued
+  }).catch((err) => {
+    if (err.statusCode === 404 || err.statusCode === 410) db.prepare('DELETE FROM push_subs WHERE id=?').run(s.id);
+  })));
+}
+
+function liveUpdates(d, date, etas) {
+  const ids = new Set(db.prepare('SELECT DISTINCT p.token_id id FROM push_subs p JOIN tokens t ON t.id=p.token_id WHERE t.doctor_id=? AND t.date=?').all(d.id, date).map((r) => r.id));
+  if (!ids.size) return;
+  for (const t of queue.tokensFor(d.id, date)) {
+    if (!ids.has(t.id)) continue;
+    const e = etas[t.id];
+    if (t.status === 'waiting' && (!e || e.waitMin > LIVE_WINDOW_MIN) && !t.live_sig) continue;   // too early to start
+    if (t.status !== 'waiting' && t.status !== 'serving' && !t.live_sig) continue;               // never had a live card
+    // closed cards stay closed (a recalled patient, back to "waiting", gets a fresh card; "your turn" can still become "complete")
+    if (t.live_sig && t.live_sig.startsWith('final:') && !t.live_sig.startsWith('final:serving') && t.status !== 'waiting') continue;
+    const st = liveState(d, t, e);
+    if (!st) continue;
+    const sig = `${st.final ? `final:${t.status}:` : ''}${st.title}|${st.body}`;
+    if (sig === t.live_sig) continue;
+    const near = e && e.ahead <= Number(d.alert_ahead || 0) + 1;
+    if (!st.final && !near && t.live_at && Date.now() - t.live_at < LIVE_GAP_MS) continue;       // throttle
+    if (claim('UPDATE tokens SET live_sig=?, live_at=? WHERE id=? AND live_sig IS ?', sig, Date.now(), t.id, t.live_sig ?? null)) {
+      pushLive(t, st, d).catch(() => {});
+    }
+  }
+}
+
+
 // Called after every queue change and every minute.
 // Called after every queue change and every minute. Fully synchronous (no awaits), so two checks can never
 // interleave; network delivery happens in the background inside send().
@@ -132,6 +204,8 @@ function check(doctorId, date = T.today()) {
   //    tell the patient their new time once it moves by >= delay_notify_min from the last time we told them.
   const threshold = Math.max(3, Number(d.delay_notify_min) || 10);
   const earlyThreshold = Math.max(threshold * 2, 15);
+  const flow = queue.flowState(d);
+  const ctx = { flow, rate: queue.interruptionRate(d), avg: queue.avgConsultMin(d.id).avg };
   for (const t of waiting) {
     const e = etas[t.id];
     if (!e) continue;
@@ -142,25 +216,35 @@ function check(doctorId, date = T.today()) {
     // later: always tell (most important for those near the front during an emergency).
     // earlier: only bigger jumps and not for the next few, to avoid back-and-forth noise.
     const later = diff >= threshold;
-    const earlier = diff <= -earlyThreshold && !t.notified_soon && e.ahead > Number(d.alert_ahead || 0);
+    // earlier times are only announced once the queue is really moving again (avoids "come now" → "wait again")
+    const earlier = flow.confirmed && diff <= -earlyThreshold && !t.notified_soon && e.ahead > Number(d.alert_ahead || 0);
     if (!later && !earlier) continue;
     // compare-and-set on the value we read: if another check already updated it, skip
+    // Once a patient has been told to leave home we never tell them to leave again (they're on the way);
+    // "turn soon" re-arms only for patients who are not travelling.
     const ok = claim(`UPDATE tokens SET notified_eta=?,
-        notified_leave = CASE WHEN ? THEN 0 ELSE notified_leave END,
-        notified_soon  = CASE WHEN ? THEN 0 ELSE notified_soon END
-      WHERE id=? AND notified_eta IS ?`, e.eta, later ? 1 : 0, later ? 1 : 0, t.id, t.notified_eta ?? null);
-    if (ok) send(t, 'time_changed', e, { later, oldText: T.fmtTime(new Date(told)), diffMin: Math.round(diff), notStarted });
+        notified_soon  = CASE WHEN ? AND notified_leave = 0 THEN 0 ELSE notified_soon END
+      WHERE id=? AND notified_eta IS ?`, e.eta, later ? 1 : 0, t.id, t.notified_eta ?? null);
+    if (ok) send(t, 'time_changed', e, { later, oldText: T.fmtTime(new Date(told)), diffMin: Math.round(diff), notStarted, enRoute: Boolean(t.notified_leave) });
   }
+
+  // live lock-screen card (silent updates)
+  liveUpdates(d, date, etas);
 
   // re-read flags changed above before the next passes
   const fresh = new Map(queue.tokensFor(d.id, date).map((t) => [t.id, t]));
 
   // 2) "Leave home now" – patients who told us how far they live, not yet at the clinic
+  //    Synced with real exits: held while the doctor is paused / just resumed, and until few enough
+  //    patients are ahead (see queue.leavePlan).
   for (const w of waiting) {
     const t = fresh.get(w.id); const e = etas[w.id];
     if (!t || !e || !t.travel_min || t.notified_leave || t.arrived_at) continue;
-    const leaveAt = new Date(e.eta).getTime() - (t.travel_min + (Number(d.buffer_min) || 0)) * 60000;
-    if (Date.now() >= leaveAt - 60000 && claim('UPDATE tokens SET notified_leave=1 WHERE id=? AND notified_leave=0', t.id)) send(t, 'leave_now', e);
+    const lp = queue.leavePlan(d, t, e, ctx);
+    if (!lp || lp.hold) continue;
+    const timeToGo = Date.now() >= lp.leaveAt.getTime() - 60000;
+    const queueClose = e.ahead <= lp.aheadGate;
+    if (timeToGo && queueClose && claim('UPDATE tokens SET notified_leave=1, notified_soon=1, notified_eta=?, leave_sent_at=? WHERE id=? AND notified_leave=0', e.eta, Date.now(), t.id)) send(t, 'leave_now', e);   // "leave now" already says the turn is near
   }
 
   // 3) "Turn coming soon" – only while the doctor is actually seeing patients

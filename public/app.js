@@ -193,12 +193,23 @@ async function refreshMine() {
   }
   myTokens = keep; store.set('myTokens', myTokens);
   renderMine(); renderLiveMine();
+  geoTick();
 }
 
 socket.on('token', (v) => { tokenViews.set(v.id, v); renderMine(); renderLiveMine(); });
 
 const WAVE = '<svg class="wave" viewBox="0 0 300 120" preserveAspectRatio="none"><path d="M0 70 C70 20 140 110 210 55 S290 20 300 30 V0 H0Z" fill="#dff3ed"/><path d="M60 90 C120 40 190 120 300 60" stroke="#c9ebe2" stroke-width="2" fill="none"/></svg>';
 const fmtWait = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`);
+
+// What to tell the patient about leaving home – synced with real queue movement
+function leaveLine(v) {
+  if (v.leaveSent) return `<b>You've been told to leave.</b> On the way? Check in when you reach – your place is protected while you travel.`;
+  if (v.leaveHold === 'paused') return `<b>Don't leave home yet.</b> The doctor is away right now – we'll tell you when to leave once patients are moving again.`;
+  if (v.leaveHold === 'just_resumed') return `<b>Don't leave home yet.</b> The doctor has just come back – we'll confirm once the next patient is done.`;
+  if (v.leaveHold === 'queue_slow') return `<b>Not yet.</b> The queue is moving slower than planned – we'll tell you when ${v.eta ? 'fewer patients are ahead' : 'to leave'}.`;
+  if (v.leaveByText) return `Leave home around <b>${esc(v.leaveByText)}</b> – we'll send a "leave now" alert`;
+  return `Reach the clinic by <b>${esc(v.arriveByText)}</b>`;
+}
 
 function pauseLine(p) {
   if (!p) return '';
@@ -235,10 +246,11 @@ function renderMine() {
           <div class="tile mint"><div class="t-ic">${icon('hourglass')}</div><b>${fmtWait(e.waitMin)}</b><span>wait</span></div>
         </div>
         ${!v.arrived ? instrHtml(v.instructions) : ''}
+        ${!v.arrived ? geoCardHtml(v) : ''}
         ${v.bumps > 0 && !v.arrived ? `<div class="reach warnbox">${icon('alert')}<span><b>You missed your turn</b> – moved back ${v.graceShift} places (grace ${v.bumps}/${v.graceMax}). Check in as soon as you reach.</span></div>` : ''}
         ${v.arrived
           ? `<div class="reach">${icon('check')}<span><b>You're checked in.</b> Please wait near the cabin – we'll alert you when it's your turn.</span></div>`
-          : `<div class="reach">${icon('alarm')}<span>${v.leaveByText ? `Leave home by <b>${esc(v.leaveByText)}</b> to reach by ${esc(v.arriveByText)}` : `Reach the clinic by <b>${esc(v.arriveByText)}</b>`}<br><span class="muted">${v.travelMin ? `${v.travelMin} min travel + ` : ''}${v.bufferMin} min buffer · updates live</span></span>
+          : `<div class="reach ${v.leaveHold && !v.leaveSent ? 'holdbox' : ''}">${icon('alarm')}<span>${leaveLine(v)}<br><span class="muted">${v.travelMin ? `${v.travelMin} min travel + ` : ''}${v.bufferMin} min buffer${v.allowanceMin ? ` + ${v.allowanceMin} min for usual interruptions` : ''} · updates live</span></span>
               <select class="travel-sel" data-travel="${v.id}" title="Travel time">${[['', 'Travel?'], [5, '5m'], [10, '10m'], [15, '15m'], [20, '20m'], [30, '30m'], [45, '45m'], [60, '1h'], [90, '1.5h']].map(([val, l]) => `<option value="${val}" ${String(v.travelMin || '') === String(val) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`}`;
     } else if (v.status === 'serving') {
       hero = '<span class="lbl">Now</span><div class="vtime" style="color:var(--ok)">Your turn!</div>';
@@ -295,6 +307,68 @@ $('#findForm').addEventListener('submit', async (e) => {
     const t = await api('/api/find-token', { method: 'POST', body: { phone: $('#fPhone').value, number: $('#fNum').value } });
     saveToken(t); toast(`Found token #${t.number}`);
   } catch (err) { $('#findErr').textContent = err.message; }
+});
+
+// ---------- auto check-in by location (works while the app is open on screen) ----------
+// Web apps can't track location in the background, so we check whenever the app is opened or brought to the
+// front – including when the patient taps any of our notifications. Position is compared and then discarded.
+let geoWatch = null; let geoInfo = {}; let lastGeoSend = 0;
+const clinicOf = (doctorId) => { const d = doctors.find((x) => x.id === doctorId); return d && d.clinic_lat != null && d.clinic_lng != null ? d : null; };
+const geoCandidates = () => [...tokenViews.values()].filter((v) => v.date === config.today && ['waiting', 'skipped'].includes(v.status) && !v.arrived && clinicOf(v.doctorId));
+async function geoPermission() { try { return (await navigator.permissions.query({ name: 'geolocation' })).state; } catch { return 'prompt'; } }
+function distM(a, b, c, d) { const R = 6371000; const r = (x) => (x * Math.PI) / 180; const h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
+
+function geoCardHtml(v) {
+  const d = clinicOf(v.doctorId);
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
+  const iosHint = ios ? `<div class="instr" style="background:#fff8eb;border-color:#fde3bf">${icon('bell')}<span><b>iPhone:</b> tap Share → <b>Add to Home Screen</b>, then open the app from there to get alerts while your phone is locked.</span></div>` : '';
+  if (!d || !('geolocation' in navigator)) return iosHint;
+  const g = geoInfo[v.id];
+  if (store.get('geoOptIn', false) && geoWatch != null) {
+    return `<div class="geo on">${icon('alarm')}<span>📍 Auto check-in is on${g ? ` · you're ~${fmtDist(g)} away` : ' · finding your location…'}<br><span class="muted small">Keep the app open when you reach, or tap any of our notifications.</span></span></div>${iosHint}`;
+  }
+  return `<button class="geo" data-geo="1">${icon('check')}<span><b>Auto check-in when I reach</b><br><span class="muted small">Uses your location only to see if you're at the clinic. Nothing is stored.</span></span></button>${iosHint}`;
+}
+
+async function onPos(pos) {
+  const { latitude, longitude, accuracy } = pos.coords;
+  for (const v of geoCandidates()) {
+    const d = clinicOf(v.doctorId);
+    const dist = distM(latitude, longitude, d.clinic_lat, d.clinic_lng);
+    geoInfo[v.id] = dist;
+    const inside = dist <= (d.geofence_m || 150) + Math.min(accuracy, 100) && accuracy <= 300;
+    if (inside && Date.now() - lastGeoSend > 10_000) {
+      lastGeoSend = Date.now();
+      const m = myTokens.find((x) => x.id === v.id); if (!m) continue;
+      try {
+        const r = await api(`/api/tokens/${v.id}/geo-checkin`, { method: 'POST', body: { key: m.key, lat: latitude, lng: longitude, accuracy } });
+        if (r.arrived) { toast(`📍 You're at the clinic – checked in for token #${v.number}`, 4000); if (navigator.vibrate) navigator.vibrate(200); await refreshMine(); }
+      } catch { /* try again on next position */ }
+    }
+  }
+  if (!geoCandidates().length) stopGeo();
+  renderMine();
+}
+function onGeoErr(err) {
+  if (err.code === 1) { store.set('geoOptIn', false); stopGeo(); toast('Location blocked – tap "I\'ve reached" when you arrive.', 4000); renderMine(); }
+}
+function startGeo() {
+  if (geoWatch != null || !('geolocation' in navigator)) return;
+  geoWatch = navigator.geolocation.watchPosition(onPos, onGeoErr, { enableHighAccuracy: true, maximumAge: 20_000, timeout: 30_000 });
+}
+function stopGeo() { if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch); geoWatch = null; }
+async function geoTick() {
+  if (document.hidden || !geoCandidates().length) { stopGeo(); return; }
+  if (store.get('geoOptIn', false) && (await geoPermission()) !== 'denied') startGeo();
+  renderMine();
+}
+document.addEventListener('visibilitychange', geoTick);
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-geo]')) return;
+  store.set('geoOptIn', true);
+  startGeo();                       // asks for permission (needs this tap on iPhone)
+  renderMine();
 });
 
 // ---------- alerts (in-app + web push) ----------

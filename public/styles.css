@@ -345,3 +345,7 @@ dialog::backdrop { background: rgba(6,47,43,.4); backdrop-filter: blur(2px); }
 .reason-chips button.sel { background: var(--mint); border-color: var(--brand); color: var(--brand-900); font-weight: 600; }
 .instr { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; padding: 12px 14px; border-radius: 14px; background: #f4f6fd; border: 1px solid #e3e8f8; font-size: 13px; color: var(--ink-2); position: relative; }
 .instr .ico { width: 20px; height: 20px; color: var(--blue); flex: none; }
+.geo { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; margin-top: 12px; padding: 12px 14px; border-radius: 14px; border: 1px dashed var(--brand-500); background: #fff; color: var(--ink); cursor: pointer; font-size: 13px; position: relative; }
+.geo .ico { width: 20px; height: 20px; color: var(--brand); flex: none; }
+.geo.on { border-style: solid; background: var(--mint); cursor: default; }
+.reach.holdbox { background: #f1f4fd; border-color: #dfe5f8; } .reach.holdbox .ico { color: var(--blue); }

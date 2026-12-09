@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_doc ON audit_log(doctor_id, at);
 
+CREATE TABLE IF NOT EXISTS doctor_pauses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doctor_id INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  started_at TEXT NOT NULL,      -- ISO
+  ended_at TEXT,                 -- ISO, NULL while paused
+  note TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_pauses_doc ON doctor_pauses(doctor_id, date);
+
 CREATE TABLE IF NOT EXISTS wa_sessions (
   phone TEXT PRIMARY KEY,
   state TEXT NOT NULL,
@@ -112,6 +122,14 @@ for (const sql of [
   "ALTER TABLE doctors ADD COLUMN visit_instructions TEXT DEFAULT ''",
   'ALTER TABLE doctors ADD COLUMN session_version INTEGER DEFAULT 1',
   'ALTER TABLE doctors ADD COLUMN must_change_pin INTEGER DEFAULT 0',
+  'ALTER TABLE doctors ADD COLUMN clinic_lat REAL',
+  'ALTER TABLE doctors ADD COLUMN clinic_lng REAL',
+  'ALTER TABLE doctors ADD COLUMN geofence_m INTEGER DEFAULT 150',
+  'ALTER TABLE tokens ADD COLUMN live_sig TEXT',
+  'ALTER TABLE tokens ADD COLUMN live_at INTEGER',
+  'ALTER TABLE doctors ADD COLUMN resumed_at TEXT',
+  'ALTER TABLE doctors ADD COLUMN last_move_at TEXT',
+  'ALTER TABLE tokens ADD COLUMN leave_sent_at INTEGER',
   'ALTER TABLE tokens ADD COLUMN arrived_at TEXT',
   'ALTER TABLE tokens ADD COLUMN bumps INTEGER DEFAULT 0',
   'ALTER TABLE tokens ADD COLUMN travel_min INTEGER',

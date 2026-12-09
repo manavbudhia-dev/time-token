@@ -35,6 +35,25 @@ The core idea is **visiting time, not token number**. Every patient sees the tim
 - recommended timings (minutes per patient, slot length, buffer), applied when the type is changed if the doctor agrees.
 Presets are in `src/specialties.js`. To add a new type, add an entry there.
 
+**Leave home at the right time (synced with real patient exits)**
+
+The "leave home now" alert is not based on the clock alone, so a doctor who comes back early and then gets busy again doesn't leave patients waiting at the clinic:
+- It is **held while the doctor is paused**, and after a resume it is **held until the queue really moves**: one patient called or finished, or 10 quiet minutes (`STABLE_AFTER_RESUME_MIN`).
+- It only goes out when **few enough patients are ahead**: the patients ahead must fit in the patient's travel time plus buffer, measured in this doctor's real average consultation. Their exits are what bring the patient's turn.
+- It adds a small **learned allowance** for this doctor's usual interruptions. Every pause is recorded in `doctor_pauses`; for example, if 8 % of OPD time is usually lost to interruptions, a patient 40 min away gets about 3 extra minutes.
+- **Earlier** visiting times are only announced once the queue is moving again, which prevents "come now" followed by "wait again".
+- **Patients already on the way are protected.** If the doctor gets busy again, they get "aapki jagah safe hai, aaraam se aayein", never a second "leave now". If they're called before they could arrive, they are moved back without losing a grace chance.
+
+**Auto check-in by location (geofence)**
+- Doctor → Settings → *Clinic location*: press "Use this device's location" inside the clinic and set the radius (default 150 m).
+- The patient taps "Auto check-in when I reach" once. Whenever the app is open (or opened from any of our notifications) within the radius, they are checked in automatically. Their position is compared with the clinic on the server and never stored.
+- Limitation: web apps can only read location while the app is on screen, so check-in happens when the patient opens the app or taps a notification. Fully automatic background geofencing needs a native Android/iOS app.
+
+**Live lock-screen card**
+- Patients with alerts turned on get one notification per visit that silently updates (visiting time, patients ahead, when to leave or "on the way", doctor paused). It has an **"I've reached"** button that checks in straight from the lock screen, where the phone supports notification buttons. The card closes with "your turn" or "visit complete".
+- The card starts 2 hours before the visit and updates at most every 2 minutes, or sooner near the turn. Important alerts (leave now, your turn, new time) still arrive as separate notifications with high delivery priority.
+- On iPhone, alerts work only after the app is added to the Home Screen (iOS 16.4+). A phone that is switched off gets nothing; WhatsApp alerts cover that once connected.
+
 **TV display** (`/display.html?doctor=1`).
 
 ## How the visiting time is calculated

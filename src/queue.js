@@ -53,7 +53,7 @@ function publicDoctor(d) {
 }
 
 const EDITABLE = ['name', 'specialty', 'start_time', 'end_time', 'break_start', 'break_end', 'work_days',
-  'clinic_type', 'visit_instructions', 'avg_default_min', 'slot_min', 'delay_notify_min', 'smart_call', 'grace_shift', 'grace_max', 'buffer_min', 'alert_ahead', 'max_tokens'];
+  'clinic_type', 'visit_instructions', 'clinic_lat', 'clinic_lng', 'geofence_m', 'avg_default_min', 'slot_min', 'delay_notify_min', 'smart_call', 'grace_shift', 'grace_max', 'buffer_min', 'alert_ahead', 'max_tokens'];
 function updateDoctor(id, patch) {
   const d = getDoctor(id);
   patch = { ...patch };
@@ -66,7 +66,13 @@ function updateDoctor(id, patch) {
   for (const k of fields) {
     if (/_time$|^break_/.test(k) && patch[k] && !isTime(patch[k])) throw new QueueError(`${k} must be a valid time (HH:MM)`);
   }
-  const NUM = { avg_default_min: [1, 180], slot_min: [5, 240], delay_notify_min: [3, 120], grace_shift: [1, 20], grace_max: [0, 10], buffer_min: [0, 120], alert_ahead: [0, 50], max_tokens: [0, 1000], smart_call: [0, 1] };
+  // clinic location for auto check-in (both or neither); empty string clears it
+  for (const k of ['clinic_lat', 'clinic_lng']) if (patch[k] === '' || patch[k] === null) patch[k] = null;
+  if (patch.clinic_lat != null && !(Number(patch.clinic_lat) >= -90 && Number(patch.clinic_lat) <= 90)) throw new QueueError('Clinic latitude is invalid');
+  if (patch.clinic_lng != null && !(Number(patch.clinic_lng) >= -180 && Number(patch.clinic_lng) <= 180)) throw new QueueError('Clinic longitude is invalid');
+  if (patch.clinic_lat != null) patch.clinic_lat = Math.round(Number(patch.clinic_lat) * 1e6) / 1e6;
+  if (patch.clinic_lng != null) patch.clinic_lng = Math.round(Number(patch.clinic_lng) * 1e6) / 1e6;
+  const NUM = { avg_default_min: [1, 180], slot_min: [5, 240], delay_notify_min: [3, 120], grace_shift: [1, 20], grace_max: [0, 10], buffer_min: [0, 120], alert_ahead: [0, 50], max_tokens: [0, 1000], smart_call: [0, 1], geofence_m: [50, 1000] };
   for (const [k, [lo, hi]] of Object.entries(NUM)) {
     if (patch[k] === undefined) continue;
     const v = Number(patch[k]);
@@ -82,6 +88,7 @@ function updateDoctor(id, patch) {
   // the resulting schedule must make sense
   const next = { ...d, ...patch };
   if (next.start_time >= next.end_time) throw new QueueError('OPD end must be after OPD start');
+  if ((next.clinic_lat == null) !== (next.clinic_lng == null)) throw new QueueError('Set both clinic latitude and longitude (or neither)');
   if (Boolean(next.break_start) !== Boolean(next.break_end)) throw new QueueError('Set both break start and break end (or neither)');
   if (next.break_start && !(next.start_time <= next.break_start && next.break_start < next.break_end && next.break_end <= next.end_time)) throw new QueueError('Break must be inside OPD hours and end after it starts');
   if (patch.pin) {
@@ -296,7 +303,8 @@ function tokenView(t, ctx = null) {
     eta: e, arriveByText: arriveBy ? T.fmtTime(arriveBy) : null, bufferMin: d.buffer_min,
     instructions: specialties.specialtyInfo(d).instructions, clinicType: specialties.specialtyInfo(d).type,
     arrived: Boolean(t.arrived_at), bumps: t.bumps || 0, graceMax: d.grace_max, graceShift: d.grace_shift,
-    travelMin: t.travel_min, leaveByText: arriveBy && t.travel_min ? T.fmtTime(new Date(arriveBy.getTime() - t.travel_min * 60000)) : null,
+    travelMin: t.travel_min, leaveSent: Boolean(t.notified_leave),
+    ...(() => { const lp = e && t.status === 'waiting' ? leavePlan(d, t, e) : null; return { leaveByText: lp ? T.fmtTime(lp.leaveAt) : null, leaveHold: lp ? lp.hold : null, allowanceMin: lp ? lp.allowance : 0 }; })(),
     bookedEtaText: t.est_time ? T.fmtTime(new Date(t.est_time)) : null,
     originalTimeText: t.est_time ? T.fmtTime(new Date(t.est_time)) : null,
     delayMin: e ? delayOf(t, e) : 0,
@@ -402,7 +410,17 @@ const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && 
 // Move an absent patient back so that `grace_shift` patients go before them (the one being called counts).
 // After `grace_max` moves they are marked skipped (doctor can still Recall them).
 function graceMove(d, t, remaining) {
-  const bumps = (t.bumps || 0) + 1;
+  // Told to leave home, still within their travel time (+15 min)? It isn't their fault: hold their place
+  // a little (move back without using up a grace chance).
+  const enRoute = t.leave_sent_at && Date.now() - t.leave_sent_at < ((Number(t.travel_min) || 0) + 15) * 60000;
+  const bumps = (t.bumps || 0) + (enRoute ? 0 : 1);
+  if (enRoute) {
+    const shift = Math.max(1, Number(d.grace_shift) || 2);
+    const target = remaining[Math.min(shift - 1, remaining.length - 1)];
+    const order = target ? target.queue_order + 0.01 + 0.001 * (t.id % 10) : t.queue_order;
+    db.prepare(`UPDATE tokens SET status='waiting', queue_order=?, notified_turn=0, called_at=NULL WHERE id=?`).run(order, t.id);
+    return { token: t, type: 'enroute_hold', shift };
+  }
   if (bumps > Math.max(0, Number(d.grace_max) || 0)) {
     db.prepare(`UPDATE tokens SET status='skipped', bumps=? WHERE id=?`).run(bumps, t.id);
     return { token: t, type: 'missed' };
@@ -436,7 +454,8 @@ function callNext(doctorId) {
       for (const t of absentAhead) notices.push(graceMove(d, t, [next, ...remaining]));
     }
     if (next) { db.prepare(`UPDATE tokens SET status='serving', called_at=? WHERE id=?`).run(now, next.id); nextId = next.id; }
-    if (d.status === 'paused') db.prepare(`UPDATE doctors SET status='available', status_note='', pause_until=NULL WHERE id=?`).run(d.id);
+    if (d.status === 'paused') { db.prepare(`UPDATE doctors SET status='available', status_note='', pause_until=NULL WHERE id=?`).run(d.id); pauseEnded(d.id); }
+    queueMoved(d.id);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   for (const n of notices) events.emit('notice', n.token.id, n.type, n);   // before 'changed', so the new time goes out once
@@ -446,7 +465,8 @@ function callNext(doctorId) {
 
 function completeCurrent(doctorId) {
   const d = getDoctor(doctorId);
-  db.prepare(`UPDATE tokens SET status='done', done_at=? WHERE doctor_id=? AND date=? AND status='serving'`).run(T.nowLocalSql(), d.id, T.today());
+  const r = db.prepare(`UPDATE tokens SET status='done', done_at=? WHERE doctor_id=? AND date=? AND status='serving'`).run(T.nowLocalSql(), d.id, T.today());
+  if (r.changes) queueMoved(d.id);
   events.emit('changed', d.id, T.today());
 }
 
@@ -473,6 +493,30 @@ function checkIn(tokenId, on = true) {
   db.prepare('UPDATE tokens SET arrived_at=? WHERE id=?').run(on ? T.nowLocalSql() : null, t.id);
   events.emit('changed', t.doctor_id, t.date);
   return getToken(t.id);
+}
+
+// ---------- auto check-in by location (geofence) ----------
+function distanceM(lat1, lng1, lat2, lng2) {
+  const R = 6371000; const toRad = (x) => (x * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1); const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+// The phone sends one position; we only compare it with the clinic and never store it.
+function geoCheckIn(tokenId, lat, lng, accuracy) {
+  const t = getToken(tokenId);
+  const d = getDoctor(t.doctor_id);
+  if (t.date !== T.today()) throw new QueueError('This token is not for today');
+  if (t.arrived_at) return { arrived: true, already: true };
+  if (d.clinic_lat == null || d.clinic_lng == null) throw new QueueError('Clinic location is not set up yet', 409);
+  lat = Number(lat); lng = Number(lng); accuracy = Number(accuracy) || 9999;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new QueueError('Invalid location');
+  if (accuracy > 300) throw new QueueError('Location is not accurate enough yet', 422);
+  const dist = distanceM(lat, lng, d.clinic_lat, d.clinic_lng);
+  const allowed = (Number(d.geofence_m) || 150) + Math.min(accuracy, 100);
+  if (dist > allowed) return { arrived: false, distanceM: Math.round(dist) };
+  checkIn(t.id, true);
+  return { arrived: true, distanceM: Math.round(dist) };
 }
 
 function setTravel(tokenId, minutes) {
@@ -509,7 +553,64 @@ function setStatus(doctorId, status, note = '', minutes = null) {
   let until = null;
   if (status === 'paused' && Number(minutes) > 0) until = new Date(Date.now() + Number(minutes) * 60000).toISOString();
   db.prepare('UPDATE doctors SET status=?, status_note=?, pause_until=?, leave_date=? WHERE id=?').run(status, status === 'paused' ? String(note || '') : '', until, T.today(), d.id);
+  if (status === 'paused' && d.status !== 'paused') pauseStarted(d.id, note);
+  if (status === 'available' && d.status === 'paused') pauseEnded(d.id);
   events.emit('changed', d.id, T.today());
+}
+
+// ---------- pause history & "is the queue really moving again?" ----------
+function pauseStarted(doctorId, note = '') {
+  db.prepare(`INSERT INTO doctor_pauses(doctor_id, date, started_at, note) VALUES(?,?,?,?)`).run(doctorId, T.today(), new Date().toISOString(), String(note || ''));
+}
+function pauseEnded(doctorId) {
+  const now = new Date().toISOString();
+  db.prepare(`UPDATE doctor_pauses SET ended_at=? WHERE doctor_id=? AND ended_at IS NULL`).run(now, doctorId);
+  db.prepare(`UPDATE doctors SET resumed_at=? WHERE id=?`).run(now, doctorId);
+}
+// a patient left the cabin / the queue moved (Call Next, Done, Skip)
+function queueMoved(doctorId) { db.prepare(`UPDATE doctors SET last_move_at=? WHERE id=?`).run(new Date().toISOString(), doctorId); }
+
+// Share of OPD time this doctor usually loses to interruptions (last 14 days), e.g. 0.08 = 8 %.
+// Used to add a small, learned allowance before telling patients to leave home.
+function interruptionRate(d) {
+  const since = T.addDays(T.today(), -14);
+  const pauses = db.prepare(`SELECT started_at, COALESCE(ended_at, ?) ended_at, date FROM doctor_pauses WHERE doctor_id=? AND date>=?`).all(new Date().toISOString(), d.id, since);
+  const days = db.prepare(`SELECT DISTINCT date FROM tokens WHERE doctor_id=? AND date>=? AND status='done'`).all(d.id, since).map((r) => r.date);
+  const workMin = days.reduce((a, date) => a + Math.max(0, sessionInfo(d, date).workMin), 0);
+  if (workMin < 120) return 0;                                    // not enough history yet
+  const pauseMin = pauses.reduce((a, p) => a + Math.max(0, T.minutesBetween(new Date(p.started_at), new Date(p.ended_at))), 0);
+  return Math.min(0.4, pauseMin / workMin);
+}
+
+// After the doctor comes back from a pause we don't trust the new times until the queue has actually
+// moved (one patient called/finished) or STABLE_MIN minutes have passed without a new pause.
+const STABLE_MIN = Number(process.env.STABLE_AFTER_RESUME_MIN || 10);
+function flowState(d) {
+  if (d.status === 'paused') return { confirmed: false, reason: 'paused' };
+  if (!d.resumed_at || d.resumed_at.slice(0, 10) < new Date(Date.now() - 86400000).toISOString().slice(0, 10)) return { confirmed: true };
+  const resumed = new Date(d.resumed_at);
+  if (d.last_move_at && new Date(d.last_move_at) > resumed) return { confirmed: true };
+  if (Date.now() - resumed.getTime() >= STABLE_MIN * 60000) return { confirmed: true };
+  return { confirmed: false, reason: 'just_resumed' };
+}
+
+// When should this patient leave home? Tied to real queue progress, not just the clock:
+//  - never while the doctor is paused or has only just resumed (wait for a patient to exit first)
+//  - only when few enough patients are ahead (their exits are what actually bring your turn)
+//  - with a learned allowance for this doctor's usual interruptions
+function leavePlan(d, t, e, ctx = {}) {
+  if (!e || !t.travel_min) return null;
+  const avg = ctx.avg || avgConsultMin(d.id).avg;
+  const flow = ctx.flow || flowState(d);
+  const rate = ctx.rate ?? interruptionRate(d);
+  const allowance = Math.min(30, Math.round(rate * e.waitMin));
+  const buffer = Number(d.buffer_min) || 0;
+  const leaveAt = new Date(new Date(e.eta).getTime() + (allowance - buffer - t.travel_min) * 60000);
+  const aheadGate = Math.ceil((t.travel_min + buffer) / Math.max(1, avg)) + 1;
+  let hold = null;
+  if (!flow.confirmed) hold = flow.reason === 'paused' ? 'paused' : 'just_resumed';
+  else if (e.ahead > aheadGate && leaveAt <= new Date()) hold = 'queue_slow';   // clock says go, but the queue hasn't moved enough
+  return { leaveAt, allowance, aheadGate, hold };
 }
 
 // Extend an ongoing pause ("10 more minutes")
@@ -530,6 +631,7 @@ function setLeave(doctorId, on, note = '') {
     cancelled = db.prepare(`SELECT * FROM tokens WHERE doctor_id=? AND date=? AND status='waiting'`).all(d.id, today);
     db.prepare(`UPDATE tokens SET status='cancelled', notes=TRIM(COALESCE(notes,'') || ' [doctor leave]') WHERE doctor_id=? AND date=? AND status='waiting'`).run(d.id, today);
     db.prepare(`UPDATE tokens SET status='done', done_at=? WHERE doctor_id=? AND date=? AND status='serving'`).run(T.nowLocalSql(), d.id, today);
+    if (d.status === 'paused') pauseEnded(d.id);
     db.prepare(`UPDATE doctors SET status='off', status_note=?, leave_date=?, pause_until=NULL WHERE id=?`).run(String(note || ''), today, d.id);
   } else {
     db.prepare(`UPDATE doctors SET status='available', status_note='', leave_date=NULL, pause_until=NULL WHERE id=?`).run(d.id);
@@ -569,8 +671,8 @@ function patientHistory(doctorId, phone) {
 module.exports = {
   events, QueueError,
   getDoctor, listDoctors, publicDoctor, updateDoctor, createDoctor,
-  avgConsultMin, sessionInfo, capacity, slotsFor, slotStatus, viewContext, assertCurrent, isDate, computeEtas, publicState, tokensFor, tokenView,
+  avgConsultMin, sessionInfo, capacity, flowState, leavePlan, interruptionRate, slotsFor, slotStatus, viewContext, assertCurrent, isDate, computeEtas, publicState, tokensFor, tokenView,
   book, getToken, getTokenWithKey, findByPhone,
-  callNext, completeCurrent, skipCurrent, recall, checkIn, setTravel, cancelToken, setStatus, extendPause, setLeave, onLeave, addNote,
+  callNext, completeCurrent, skipCurrent, recall, checkIn, geoCheckIn, distanceM, setTravel, cancelToken, setStatus, extendPause, setLeave, onLeave, addNote,
   stats, patientHistory, normPhone, BOOK_DAYS_AHEAD,
 };

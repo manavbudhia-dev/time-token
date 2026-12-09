@@ -224,6 +224,15 @@ async function renderSettings(p) {
       <textarea name="visit_instructions" rows="3" id="instrBox" placeholder="${esc(preset.instructions)}">${esc(me.visit_instructions || '')}</textarea>
       <p class="small muted" style="margin:4px 0 0">Leave empty to use the ${esc(preset.label)} default shown above in grey.</p>
       <div class="small" id="reasonPreview" style="margin-top:8px">Visit reasons: ${preset.reasons.map((r) => `<span class="pill grey" style="margin:2px">${esc(r)}</span>`).join('')}</div>
+      <h3 style="margin-top:22px">Clinic location (auto check-in)</h3>
+      <p class="small muted" style="margin:0">Patients who allow location are checked in automatically when they open the app within this distance of the clinic.</p>
+      <div class="settings-grid">
+        ${f('clinic_lat', 'Latitude', 'text', 'inputmode="decimal" placeholder="e.g. 28.613939"')}
+        ${f('clinic_lng', 'Longitude', 'text', 'inputmode="decimal" placeholder="e.g. 77.209023"')}
+        ${f('geofence_m', 'Check-in radius (metres)', 'number', 'min="50" max="1000" step="10"')}
+        <div><label>&nbsp;</label><button type="button" class="btn soft block" id="useLoc">📍 Use this device's location</button></div>
+      </div>
+      <p class="small muted" style="margin:4px 0 0" id="locHint">Tip: press the button while you are inside the clinic. Leave empty to turn auto check-in off.</p>
       <h3 style="margin-top:22px">Timings &amp; queue</h3>
       <div class="settings-grid">
         ${f('name', 'Name')}${f('specialty', 'Specialty')}
@@ -245,6 +254,15 @@ async function renderSettings(p) {
       <div class="error" id="setErr"></div>
       <button class="btn" style="margin-top:6px">Save settings</button>
     </form>`;
+  $('#useLoc').addEventListener('click', () => {
+    if (!navigator.geolocation) { toast('Location not available on this device'); return; }
+    $('#locHint').textContent = 'Getting location…';
+    navigator.geolocation.getCurrentPosition((pos) => {
+      $('#setForm [name=clinic_lat]').value = pos.coords.latitude.toFixed(6);
+      $('#setForm [name=clinic_lng]').value = pos.coords.longitude.toFixed(6);
+      $('#locHint').textContent = `Location set (accuracy ~${Math.round(pos.coords.accuracy)} m). Press Save settings.`;
+    }, (err) => { $('#locHint').textContent = `Could not get location: ${err.message}`; }, { enableHighAccuracy: true, timeout: 20000 });
+  });
   $('#typeGrid').addEventListener('click', (e) => {
     const b = e.target.closest('.type-card'); if (!b || b.classList.contains('sel')) return;
     const x = SPECIALTIES.find((y) => y.key === b.dataset.type);
@@ -262,7 +280,7 @@ async function renderSettings(p) {
     e.preventDefault(); $('#setErr').textContent = '';
     const body = Object.fromEntries(new FormData(e.target).entries());
     if (!body.pin) delete body.pin;
-    ['avg_default_min', 'slot_min', 'delay_notify_min', 'smart_call', 'grace_shift', 'grace_max', 'buffer_min', 'alert_ahead', 'max_tokens'].forEach((k) => { body[k] = Number(body[k]); });
+    ['avg_default_min', 'slot_min', 'delay_notify_min', 'smart_call', 'grace_shift', 'grace_max', 'buffer_min', 'alert_ahead', 'max_tokens', 'geofence_m'].forEach((k) => { body[k] = Number(body[k]); });
     try {
       me = await dapi('/settings', { method: 'PUT', body });
       if (body.pin) { toast('PIN changed – please log in again'); store.del('docSession'); setTimeout(() => location.reload(), 1200); return; }
@@ -411,7 +429,7 @@ async function loadNotifs() {
     const rows = await dapi('/notifications');
     lastNotifAt = rows[0]?.created_at || '';
     $('#bellDot').classList.toggle('hidden', !lastNotifAt || lastNotifAt === store.get('seenNotif', ''));
-    $('#notifList').innerHTML = rows.length ? rows.map((n) => `<div><b>#${n.number} ${esc(n.patient_name)}</b> · <span class="muted">${esc({ your_turn: 'Your turn', turn_soon: 'Turn soon', time_changed: 'New time', leave: 'Leave', late_moved: 'Moved back (late)', missed: 'Missed', leave_now: 'Leave home' }[n.type] || n.type)} via ${esc(n.channel)}${n.ok ? '' : ' (failed)'} · ${esc(n.created_at.slice(11, 16))}</span><br>${esc(n.message)}</div>`).join('') : '<div class="muted">No alerts sent yet.</div>';
+    $('#notifList').innerHTML = rows.length ? rows.map((n) => `<div><b>#${n.number} ${esc(n.patient_name)}</b> · <span class="muted">${esc({ your_turn: 'Your turn', turn_soon: 'Turn soon', time_changed: 'New time', leave: 'Leave', late_moved: 'Moved back (late)', missed: 'Missed', leave_now: 'Leave home', enroute_hold: 'On the way – place held' }[n.type] || n.type)} via ${esc(n.channel)}${n.ok ? '' : ' (failed)'} · ${esc(n.created_at.slice(11, 16))}</span><br>${esc(n.message)}</div>`).join('') : '<div class="muted">No alerts sent yet.</div>';
   } catch { /* ignore */ }
 }
 

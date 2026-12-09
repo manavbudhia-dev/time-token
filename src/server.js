@@ -161,6 +161,10 @@ app.post('/api/book', rateLimit(10, 60_000), rateLimit(40, 24 * 3600_000, 'book-
 app.get('/api/tokens/:id', wrap((req) => queue.tokenView(queue.getTokenWithKey(req.params.id, req.query.key))));
 app.post('/api/tokens/:id/cancel', wrap((req) => { queue.getTokenWithKey(req.params.id, req.body.key); queue.cancelToken(req.params.id); return { ok: true }; }));
 app.post('/api/tokens/:id/checkin', wrap((req) => { queue.getTokenWithKey(req.params.id, req.body.key); return queue.tokenView(queue.checkIn(req.params.id, true)); }));
+app.post('/api/tokens/:id/geo-checkin', rateLimit(30, 60_000), wrap((req) => {
+  queue.getTokenWithKey(req.params.id, req.body.key);
+  return queue.geoCheckIn(req.params.id, req.body.lat, req.body.lng, req.body.accuracy);
+}));
 app.post('/api/tokens/:id/travel', wrap((req) => { queue.getTokenWithKey(req.params.id, req.body.key); queue.setTravel(req.params.id, req.body.minutes); return { ok: true }; }));
 app.post('/api/tokens/:id/push', wrap((req) => { queue.getTokenWithKey(req.params.id, req.body.key); notifier.subscribe(Number(req.params.id), req.body.subscription); return { ok: true }; }));
 
